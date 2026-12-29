@@ -143,6 +143,8 @@
 #define DTM0_RG_TERMSEL             BIT2
 
 #define DTM1_RG_UART_EN             BIT16
+#define DTM1_RG_IP_U2_PORT_POWER    BIT15
+#define DTM1_FORCE_IP_U2_PORT_POWER BIT14
 #define DTM1_FORCE_VBUSVALID        BIT13
 #define DTM1_FORCE_SESSEND          BIT12
 #define DTM1_FORCE_AVALID           BIT10
@@ -391,12 +393,13 @@ ConfigureU2PhyHost (
 
   MicroSecondDelay (800);
 
-  // Assert valid A-session VBUS/AVALID and clear SESSEND for xHCI host mode.
+  // Assert valid A-session VBUS/AVALID, internal U2 port power, and clear SESSEND for xHCI host mode.
   V = MmioRead32 (U2PHY_DTM1);
   V &= ~DTM1_RG_SESSEND;
   V |= (DTM1_FORCE_VBUSVALID | DTM1_RG_VBUSVALID |
         DTM1_FORCE_AVALID | DTM1_RG_AVALID |
-        DTM1_FORCE_SESSEND);
+        DTM1_FORCE_SESSEND |
+        DTM1_FORCE_IP_U2_PORT_POWER | DTM1_RG_IP_U2_PORT_POWER);
   MmioWrite32 (U2PHY_DTM1, V);
 }
 

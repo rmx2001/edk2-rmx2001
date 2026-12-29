@@ -223,6 +223,41 @@ jobs:
                   l = l.replace("#include <Uefi.h>\n", inc, 1)
                   loader.write_text(l)
                   print("Patched EfiLoader.c with live xHCI/USB diagnostics")
+
+          # Patch Mu_Basecore XhciDxe to assert PORTSC.PP (BIT9) after XhcRunHC()
+          # Required on bare-metal MT6785T SSUSB where PORTSC starts powered-off (0x1C0).
+          xreg = Path("Mu_Basecore/MdeModulePkg/Bus/Pci/XhciDxe/XhciReg.c")
+          xr = xreg.read_text()
+          if "RMX2001_PORTSC_PP" not in xr:
+              old_run = (
+                  "  XhcSetOpRegBit (Xhc, XHC_USBCMD_OFFSET, XHC_USBCMD_RUN);\n"
+                  "  Status = XhcWaitOpRegBit (Xhc, XHC_USBSTS_OFFSET, XHC_USBSTS_HALT, FALSE, Timeout);\n"
+                  "  return Status;"
+              )
+              new_run = (
+                  "  XhcSetOpRegBit (Xhc, XHC_USBCMD_OFFSET, XHC_USBCMD_RUN);\n"
+                  "  Status = XhcWaitOpRegBit (Xhc, XHC_USBSTS_OFFSET, XHC_USBSTS_HALT, FALSE, Timeout);\n"
+                  "  if (!EFI_ERROR (Status)) {\n"
+                  "    /* RMX2001_PORTSC_PP: assert Port Power (BIT9) without clearing W1C bits */\n"
+                  "    UINT8 PortIdx;\n"
+                  "    UINT8 MaxPorts = (UINT8)Xhc->HcSParams1.Data.MaxPorts;\n"
+                  "    BOOLEAN AnyPowered = FALSE;\n"
+                  "    for (PortIdx = 0; PortIdx < MaxPorts; PortIdx++) {\n"
+                  "      UINT32 PortSc = XhcReadOpReg (Xhc, XHC_PORTSC_OFFSET + (UINT32)PortIdx * 0x10u);\n"
+                  "      if ((PortSc & XHC_PORTSC_PP) == 0u) {\n"
+                  "        XhcWriteOpReg (Xhc, XHC_PORTSC_OFFSET + (UINT32)PortIdx * 0x10u, XHC_PORTSC_PP);\n"
+                  "        AnyPowered = TRUE;\n"
+                  "      }\n"
+                  "    }\n"
+                  "    if (AnyPowered) {\n"
+                  "      gBS->Stall (100000);\n"
+                  "    }\n"
+                  "  }\n"
+                  "  return Status;"
+              )
+              assert old_run in xr, "XhcRunHC anchor missing in XhciReg.c"
+              xreg.write_text(xr.replace(old_run, new_run, 1))
+              print("Patched XhciReg.c to assert PORTSC.PP (BIT9) on start")
           PY
 
       - name: Build RMX2001 UEFI FD
