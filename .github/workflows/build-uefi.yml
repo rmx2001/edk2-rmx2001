@@ -34,7 +34,15 @@ jobs:
             nasm gcc-aarch64-linux-gnu python3 python3-git python3-pip \
             gettext locales gnupg ca-certificates python3-venv clang llvm
 
+      - name: Cache Mu-Silicium workspace
+        id: cache-mu
+        uses: actions/cache@v4
+        with:
+          path: _work/Mu-Silicium
+          key: mu-silicium-${{ env.MU_COMMIT }}-v1
+
       - name: Clone Mu-Silicium and begonia-UEFI overlay
+        if: steps.cache-mu.outputs.cache-hit != 'true'
         run: |
           mkdir -p _work
           git init -q _work/Mu-Silicium
@@ -56,13 +64,20 @@ jobs:
           python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --setup
           python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --update
 
-          # Apply Mu_Basecore patches from begonia-UEFI
+          # Apply Mu_Basecore patches only if not already applied by Mu-Silicium
           cd Mu_Basecore
-          git apply --whitespace=nowarn "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch"
+          if git apply --check --reverse "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch" 2>/dev/null; then
+            echo "mu-basecore-patches.patch already applied!"
+          elif grep -q "PcdTimerFreqOverwrite" ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c; then
+            echo "Mu-Silicium patches already present in Mu_Basecore (skipping duplicate apply)"
+          else
+            git apply --whitespace=nowarn "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch"
+          fi
 
       - name: Apply Realme 6 (RMX2001) hardware overrides
         run: |
           cd _work/Mu-Silicium
+          python3 -m pip install -q -r pip-requirements.txt --break-system-packages
           python3 - << 'PY'
           from pathlib import Path
 
