@@ -21,6 +21,16 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/NonDiscoverableDevice.h>
 
+// TOPCKGEN clock muxes (CK_CFG_8: usb_top_sel @ [9:8] PDN=15, ssusb_top_xhci_sel @ [17:16] PDN=23)
+#define TOPCKGEN_BASE               0x10000000ULL
+#define TOP_CK_CFG_UPDATE1          (TOPCKGEN_BASE + 0x008u)
+#define TOP_CK_CFG_8                (TOPCKGEN_BASE + 0x0a0u)
+#define TOP_CK_CFG_8_CLR            (TOPCKGEN_BASE + 0x0a8u)
+#define CK8_USB_TOP_PDN             BIT15
+#define CK8_XHCI_TOP_PDN            BIT23
+#define CK_UPD1_USB_TOP             BIT2
+#define CK_UPD1_XHCI_TOP            BIT3
+
 // INFRACFG_AO clock gate clear registers (write-1-to-clear)
 #define INFRACFG_AO_BASE            0x10001000ULL
 #define INFRA_CG0_CLR               (INFRACFG_AO_BASE + 0x84u)
@@ -104,13 +114,18 @@
 #define U2PHY_MMIO_BASE             0x11E40000ULL
 #define U2PHY_MMIO_SIZE             0x00001000ULL
 #define U2PHY_BASE                  (U2PHY_MMIO_BASE + 0x300u)
+#define U2PHY_ACR0                  (U2PHY_BASE + 0x00u)
 #define U2PHY_ACR6                  (U2PHY_BASE + 0x18u)
 #define U2PHY_ACR4                  (U2PHY_BASE + 0x20u)
 #define U2PHY_DTM0                  (U2PHY_BASE + 0x68u)
 #define U2PHY_DTM1                  (U2PHY_BASE + 0x6cu)
 
+#define ACR0_INTR_EN                BIT5
 #define ACR6_BC11_SW_EN             BIT23
 #define ACR6_OTG_VBUSCMP_EN         BIT20
+#define ACR6_PHY_REV_MASK           (0x2u << 24)
+#define ACR6_DISCTH_MASK            (0xFu << 4)
+#define ACR6_DISCTH_VAL             (0x7u << 4)
 #define ACR4_GPIO_CTL               BIT9
 #define ACR4_GPIO_MODE              BIT8
 
@@ -121,8 +136,11 @@
 #define DTM0_FORCE_XCVRSEL          BIT19
 #define DTM0_FORCE_SUSPENDM         BIT18
 #define DTM0_FORCE_TERMSEL          BIT17
+#define DTM0_RG_DATAIN_MASK         (0xFu << 10)
 #define DTM0_RG_DMPULLDOWN          BIT7
 #define DTM0_RG_DPPULLDOWN          BIT6
+#define DTM0_RG_XCVRSEL_MASK        (0x3u << 4)
+#define DTM0_RG_TERMSEL             BIT2
 
 #define DTM1_RG_UART_EN             BIT16
 #define DTM1_FORCE_VBUSVALID        BIT13
@@ -347,30 +365,39 @@ ConfigureU2PhyHost (
 {
   UINT32  V;
 
-  V = MmioRead32 (U2PHY_DTM0);
-  V &= ~(DTM0_FORCE_UART_EN | DTM0_FORCE_SUSPENDM |
-         DTM0_FORCE_DP_PULLDOWN | DTM0_FORCE_DM_PULLDOWN |
-         DTM0_FORCE_XCVRSEL | DTM0_FORCE_TERMSEL | DTM0_FORCE_DATAIN);
-  V |= (DTM0_RG_DPPULLDOWN | DTM0_RG_DMPULLDOWN);
-  MmioWrite32 (U2PHY_DTM0, V);
-
-  V = MmioRead32 (U2PHY_DTM1);
-  V &= ~(DTM1_RG_UART_EN | DTM1_RG_SESSEND);
-  V |= (DTM1_FORCE_VBUSVALID | DTM1_RG_VBUSVALID |
-        DTM1_FORCE_AVALID | DTM1_RG_AVALID |
-        DTM1_FORCE_SESSEND);
-  MmioWrite32 (U2PHY_DTM1, V);
-
+  // Match RMX2001 phy_recover(): hand full transceiver & D+/D- pulldown control to xHCI MAC.
   V = MmioRead32 (U2PHY_ACR4);
   V &= ~(ACR4_GPIO_CTL | ACR4_GPIO_MODE);
   MmioWrite32 (U2PHY_ACR4, V);
 
+  V = MmioRead32 (U2PHY_DTM0);
+  V &= ~(DTM0_FORCE_UART_EN | DTM0_FORCE_SUSPENDM |
+         DTM0_FORCE_DP_PULLDOWN | DTM0_FORCE_DM_PULLDOWN |
+         DTM0_FORCE_XCVRSEL | DTM0_FORCE_TERMSEL | DTM0_FORCE_DATAIN |
+         DTM0_RG_DPPULLDOWN | DTM0_RG_DMPULLDOWN |
+         DTM0_RG_XCVRSEL_MASK | DTM0_RG_TERMSEL | DTM0_RG_DATAIN_MASK);
+  MmioWrite32 (U2PHY_DTM0, V);
+
+  V = MmioRead32 (U2PHY_DTM1);
+  V &= ~DTM1_RG_UART_EN;
+  MmioWrite32 (U2PHY_DTM1, V);
+
   V = MmioRead32 (U2PHY_ACR6);
-  V &= ~ACR6_BC11_SW_EN;
-  V |= ACR6_OTG_VBUSCMP_EN;
+  V &= ~(ACR6_BC11_SW_EN | ACR6_PHY_REV_MASK | ACR6_DISCTH_MASK);
+  V |= (ACR6_OTG_VBUSCMP_EN | ACR6_DISCTH_VAL);
   MmioWrite32 (U2PHY_ACR6, V);
 
+  MmioWrite32 (U2PHY_ACR0, MmioRead32 (U2PHY_ACR0) | ACR0_INTR_EN);
+
   MicroSecondDelay (800);
+
+  // Assert valid A-session VBUS/AVALID and clear SESSEND for xHCI host mode.
+  V = MmioRead32 (U2PHY_DTM1);
+  V &= ~DTM1_RG_SESSEND;
+  V |= (DTM1_FORCE_VBUSVALID | DTM1_RG_VBUSVALID |
+        DTM1_FORCE_AVALID | DTM1_RG_AVALID |
+        DTM1_FORCE_SESSEND);
+  MmioWrite32 (U2PHY_DTM1, V);
 }
 
 EFI_STATUS
@@ -394,9 +421,12 @@ Mt6785XhciEntry (
   UINT32         NeedSts1;
   UINT32         Sts1 = 0;
   UINT32         Sts2 = 0;
+  UINT32         Ck8Before;
+  UINT32         Ck8After;
+  UINT32         U2Ctl = 0;
   BOOLEAN        ClkOk = FALSE;
   UINT32         Hcs1;
-  CHAR16         Msg[160];
+  CHAR16         Msg[220];
 
   (VOID)ImageHandle;
   (VOID)SystemTable;
@@ -413,6 +443,13 @@ Mt6785XhciEntry (
   if (EFI_ERROR (Status)) {
     return Status;
   }
+
+  // Un-gate TOPCKGEN CK_CFG_8 USB/xHCI top-level muxes before touching SSUSB/xHCI.
+  Ck8Before = MmioRead32 (TOP_CK_CFG_8);
+  MmioWrite32 (TOP_CK_CFG_8_CLR, CK8_USB_TOP_PDN | CK8_XHCI_TOP_PDN);
+  MmioWrite32 (TOP_CK_CFG_UPDATE1, CK_UPD1_USB_TOP | CK_UPD1_XHCI_TOP);
+  MicroSecondDelay (50);
+  Ck8After = MmioRead32 (TOP_CK_CFG_8);
 
   // Enable INFRACFG_AO clock gates for I2C5, AP_DMA, USB, and xHCI.
   MmioWrite32 (INFRA_CG0_CLR, INFRA_I2C0_BIT);
@@ -457,8 +494,9 @@ Mt6785XhciEntry (
     Val |= SSUSB_PORT_HOST_SEL;
     MmioWrite32 (U3D_SSUSB_U2_CTRL (I), Val);
   }
+  U2Ctl = MmioRead32 (U3D_SSUSB_U2_CTRL (0));
 
-  NeedSts1 = SSUSB_XHCI_RST_B_STS | SSUSB_SYS125_RST_B_STS;
+  NeedSts1 = SSUSB_XHCI_RST_B_STS | SSUSB_SYS125_RST_B_STS | BIT8 | BIT0; // REF_RST_B_STS | SYSPLL_STABLE
   if (NumU3 > 0u) {
     NeedSts1 |= SSUSB_U3_MAC_RST_B_STS;
   }
@@ -472,9 +510,9 @@ Mt6785XhciEntry (
     MicroSecondDelay (100);
   }
 
-  // Allow newly powered USB flash drive to stabilize before XhciDxe probes ports.
+  // Allow newly powered USB flash drive / keyboard to stabilize before XhciDxe probes ports.
   if (StrCmp (VbusState, L"ON") == 0) {
-    MicroSecondDelay (100000);
+    MicroSecondDelay (200000);
   }
 
   Hcs1 = MmioRead32 (SSUSB_BASE + 0x04u);
@@ -482,16 +520,19 @@ Mt6785XhciEntry (
   UnicodeSPrint (
     Msg,
     sizeof (Msg),
-    L"MT6360=0x%02x CC=0x%02x PWR=0x%02x VBUS=%s u2/u3=%u/%u clk=%d sts=0x%x/%x hcs1=0x%x",
+    L"MT=%02x CC=%02x PW=%02x V=%s CK=%x->%x U=%u/%u C=%d S=%x/%x U2=%x H=%x",
     DevInfo,
     CcStatus,
     PwrStatus,
     VbusState,
+    Ck8Before,
+    Ck8After,
     NumU2,
     NumU3,
     ClkOk ? 1 : 0,
     Sts1,
     Sts2,
+    U2Ctl,
     Hcs1
     );
   DEBUG ((DEBUG_ERROR, "RMX2001 USB: %s\n", Msg));

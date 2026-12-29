@@ -159,36 +159,70 @@ jobs:
               dxe.write_text(x)
               print("Patched DXE.inc with USB xHCI host stack")
 
-          # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus (idempotent)
+          # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus and live xHCI/USB counts (idempotent)
           linf = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.inf")
           li = linf.read_text()
+          if "IoLib" not in li:
+              li = li.replace("  BaseMemoryLib\n", "  BaseMemoryLib\n  IoLib\n", 1)
+          if "gEfiUsb2HcProtocolGuid" not in li:
+              li = li.replace(
+                  "  gEfiUnicodeCollation2ProtocolGuid\n",
+                  "  gEfiUnicodeCollation2ProtocolGuid\n"
+                  "  gEfiPciIoProtocolGuid\n"
+                  "  gEfiUsb2HcProtocolGuid\n"
+                  "  gEfiUsbIoProtocolGuid\n"
+                  "  gEfiSimpleTextInProtocolGuid\n",
+                  1,
+              )
           if "gEfiGlobalVariableGuid" not in li:
               li += "\n[Guids]\n  gEfiGlobalVariableGuid\n"
-              linf.write_text(li)
-              print("Patched EfiLoader.inf with gEfiGlobalVariableGuid")
+          linf.write_text(li)
+          print("Patched EfiLoader.inf with USB diagnostic protocols/IoLib")
           loader = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.c")
           l = loader.read_text()
           if "RmX2001UsbStatus" not in l:
               old_msg = '  Print (L"SD/UFS read-only; USB unsupported.\\r\\n");'
               new_msg = (
                   '  {\n'
-                  '    CHAR16 UsbMsg[160];\n'
+                  '    CHAR16 UsbMsg[220];\n'
                   '    UINTN UsbSz = sizeof (UsbMsg);\n'
+                  '    EFI_HANDLE *Uh = NULL;\n'
+                  '    UINTN PciCnt = 0, HcCnt = 0, IoCnt = 0, KeyCnt = 0;\n'
+                  '    UINT32 Cap = MmioRead32 (0x11200000ULL);\n'
+                  '    UINT32 CapLen = Cap & 0xFFu;\n'
+                  '    UINT32 Hcs1 = MmioRead32 (0x11200004ULL);\n'
+                  '    UINT32 DbOff = MmioRead32 (0x11200014ULL);\n'
+                  '    UINT32 RtsOff = MmioRead32 (0x11200018ULL);\n'
+                  '    UINT32 Cmd = MmioRead32 (0x11200000ULL + CapLen + 0x00u);\n'
+                  '    UINT32 Sts = MmioRead32 (0x11200000ULL + CapLen + 0x04u);\n'
+                  '    UINT32 P0 = MmioRead32 (0x11200000ULL + CapLen + 0x400u);\n'
+                  '    UINT32 Dmon = MmioRead32 (0x11E40374ULL);\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &PciCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsb2HcProtocolGuid, NULL, &HcCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &IoCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", '
                   '&gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {\n'
                   '      Print (L"USB: %s\\r\\n", UsbMsg);\n'
-                  '    } else {\n'
-                  '      Print (L"USB OTG (xHCI): enabled (no diag var)\\r\\n");\n'
                   '    }\n'
+                  '    Print (L"xHCI: cap=%x hcs1=%x db=%x rts=%x cmd=%x sts=%x\\r\\n", CapLen, Hcs1, DbOff, RtsOff, Cmd, Sts);\n'
+                  '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt);\n'
                   '  }'
               )
               if old_msg in l:
                   l = l.replace(old_msg, new_msg, 1)
-                  # Ensure GlobalVariable.h is included for gEfiGlobalVariableGuid
-                  if "Guid/GlobalVariable.h" not in l:
-                      l = l.replace("#include <Uefi.h>\n", "#include <Uefi.h>\n#include <Guid/GlobalVariable.h>\n", 1)
+                  inc = (
+                      "#include <Uefi.h>\n"
+                      "#include <Guid/GlobalVariable.h>\n"
+                      "#include <Library/IoLib.h>\n"
+                      "#include <Protocol/PciIo.h>\n"
+                      "#include <Protocol/Usb2HostController.h>\n"
+                      "#include <Protocol/UsbIo.h>\n"
+                      "#include <Protocol/SimpleTextIn.h>\n"
+                  )
+                  l = l.replace("#include <Uefi.h>\n", inc, 1)
                   loader.write_text(l)
-                  print("Patched EfiLoader.c with USB OTG status output")
+                  print("Patched EfiLoader.c with live xHCI/USB diagnostics")
           PY
 
       - name: Build RMX2001 UEFI FD
