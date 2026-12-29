@@ -64,14 +64,26 @@ jobs:
           python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --setup
           python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --update
 
-          # Apply Mu_Basecore patches only if not already applied by Mu-Silicium
+      - name: Apply begonia-UEFI Mu_Basecore patch (if needed)
+        run: |
+          cd _work/Mu-Silicium
+          git clone --depth 1 https://github.com/KiryxaMeow/begonia-UEFI.git "$RUNNER_TEMP/begonia-UEFI-patch"
+          tr -d '\r' < "$RUNNER_TEMP/begonia-UEFI-patch/mu-basecore-patches.patch" > "$RUNNER_TEMP/mu.patch"
           cd Mu_Basecore
-          if git apply --check --reverse "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch" 2>/dev/null; then
-            echo "mu-basecore-patches.patch already applied!"
+          if git apply --check --ignore-space-change --ignore-whitespace "$RUNNER_TEMP/mu.patch" 2>/dev/null; then
+            git apply --ignore-space-change --ignore-whitespace "$RUNNER_TEMP/mu.patch"
+            echo "Applied mu-basecore-patches.patch cleanly!"
           elif grep -q "PcdTimerFreqOverwrite" ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c; then
-            echo "Mu-Silicium patches already present in Mu_Basecore (skipping duplicate apply)"
+            echo "PcdTimerFreqOverwrite already present in Mu_Basecore; skipping duplicate patch"
           else
-            git apply --whitespace=nowarn "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch"
+            echo "HEAD=$(git rev-parse HEAD)"
+            head -n 15 ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c
+            git apply --stat "$RUNNER_TEMP/mu.patch"
+            git apply --reject --ignore-space-change --ignore-whitespace "$RUNNER_TEMP/mu.patch" || true
+            # Fall back to exact manifest commit if needed
+            git fetch --depth 1 origin 64f478939955e45faa632c160ae2a75a5ff7ef7f || true
+            git checkout -f 64f478939955e45faa632c160ae2a75a5ff7ef7f || true
+            git apply --ignore-space-change --ignore-whitespace "$RUNNER_TEMP/mu.patch"
           fi
 
       - name: Apply Realme 6 (RMX2001) hardware overrides
