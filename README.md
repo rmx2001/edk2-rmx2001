@@ -4,11 +4,11 @@ Experimental ARM64 UEFI (Project Silicium / `Mu-Silicium`, based on `KiryxaMeow/
 
 | Feature | Status | Notes |
 |---|---|---|
-| Display (`1080×2400`) | 🟡 | Live OVL scanout discovery (`0x14008000`) |
-| Side Buttons | 🟡 | `MT6359` Power/Vol Up + `KP_MEM1` Vol Down |
+| DualCore Chainload | ✅ | Boots from `XNUP` `uefi` entry via `0x44300000` trampoline → `0x40080000` |
+| Display (`1080×2400`) | ✅ | Live OVL scanout (`0x14008000`), GOP renders Project Silicium UI |
 | PMIC (`MT6359`) | ✅ | Shared `MT6785` / `MT6359` driver |
-| SD Card (`MSDC-1`) | 🟡 | Inherited from `begonia-UEFI` |
-| DualCore Integration | 🟡 | Chainloaded from `XNUP` `uefi` entry @ `0x40080000` |
+| Side Buttons | 🟡 | `MT6359` Power/Vol Up + `KP_MEM1` Vol Down (needs live menu check) |
+| SD Card (`MSDC-1`) | 🟡 | Put FAT32 `\EFI\BOOT\BOOTAA64.EFI` to boot an OS / UEFI Shell |
 
 ## Build
 

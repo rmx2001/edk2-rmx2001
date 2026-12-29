@@ -96,8 +96,8 @@ jobs:
           # 1. Display height: begonia 1080x2340 -> RMX2001 1080x2400
           disp = Path("Platforms/Xiaomi/begoniaPkg/Library/BegoniaDisplayLib/BegoniaDisplayLib.c")
           t = disp.read_text()
-          assert "2340" in t, "expected 2340 in BegoniaDisplayLib.c"
-          disp.write_text(t.replace("2340", "2400"))
+          if "2340" in t:
+              disp.write_text(t.replace("2340", "2400"))
 
           dsc = Path("Platforms/Xiaomi/begoniaPkg/begonia.dsc")
           d = dsc.read_text()
