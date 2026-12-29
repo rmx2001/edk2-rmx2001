@@ -207,6 +207,7 @@ jobs:
                   '    }\n'
                   '    Print (L"xHCI: cap=%x hcs1=%x db=%x rts=%x cmd=%x sts=%x\\r\\n", CapLen, Hcs1, DbOff, RtsOff, Cmd, Sts);\n'
                   '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt);\n'
+                  '    Print (L"PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\\r\\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL));\n'
                   '  }'
               )
               if old_msg in l:

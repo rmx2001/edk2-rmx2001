@@ -109,6 +109,9 @@
 #define SSUSB_PORT_PDN              BIT1
 #define SSUSB_PORT_HOST_SEL         BIT2
 #define SSUSB_U2_PORT_OTG_SEL       BIT7
+#define SSUSB_U2_PORT_U2_CG_EN      BIT3
+#define SSUSB_U2_PORT_OTG_MAC_AUTO  BIT8
+#define SSUSB_U2_PORT_VBUSV_SEL     BIT9
 
 // MT6785 U2PHY (0x11e40000 + 0x300)
 #define U2PHY_MMIO_BASE             0x11E40000ULL
@@ -130,27 +133,40 @@
 #define ACR4_GPIO_MODE              BIT8
 
 #define DTM0_FORCE_UART_EN          BIT26
+#define DTM0_FORCE_USB_CLKEN        BIT25
+#define DTM0_FORCE_DRVVBUS          BIT24
 #define DTM0_FORCE_DATAIN           BIT23
 #define DTM0_FORCE_DM_PULLDOWN      BIT21
 #define DTM0_FORCE_DP_PULLDOWN      BIT20
 #define DTM0_FORCE_XCVRSEL          BIT19
 #define DTM0_FORCE_SUSPENDM         BIT18
 #define DTM0_FORCE_TERMSEL          BIT17
+#define DTM0_FORCE_OPMODE           BIT16
+#define DTM0_UTMI_MUXSEL            BIT15
+#define DTM0_RG_RESET               BIT14
 #define DTM0_RG_DATAIN_MASK         (0xFu << 10)
 #define DTM0_RG_DMPULLDOWN          BIT7
 #define DTM0_RG_DPPULLDOWN          BIT6
 #define DTM0_RG_XCVRSEL_MASK        (0x3u << 4)
+#define DTM0_RG_SUSPENDM            BIT3
 #define DTM0_RG_TERMSEL             BIT2
+#define DTM0_RG_OPMODE_MASK         (0x3u << 0)
 
 #define DTM1_RG_UART_EN             BIT16
 #define DTM1_RG_IP_U2_PORT_POWER    BIT15
 #define DTM1_FORCE_IP_U2_PORT_POWER BIT14
 #define DTM1_FORCE_VBUSVALID        BIT13
 #define DTM1_FORCE_SESSEND          BIT12
+#define DTM1_FORCE_BVALID           BIT11
 #define DTM1_FORCE_AVALID           BIT10
+#define DTM1_FORCE_IDDIG            BIT9
+#define DTM1_FORCE_IDPULLUP         BIT8
 #define DTM1_RG_VBUSVALID           BIT5
 #define DTM1_RG_SESSEND             BIT4
+#define DTM1_RG_BVALID              BIT3
 #define DTM1_RG_AVALID              BIT2
+#define DTM1_RG_IDDIG               BIT1
+#define DTM1_RG_IDPULLUP            BIT0
 
 #pragma pack (1)
 typedef struct {
@@ -373,11 +389,13 @@ ConfigureU2PhyHost (
   MmioWrite32 (U2PHY_ACR4, V);
 
   V = MmioRead32 (U2PHY_DTM0);
-  V &= ~(DTM0_FORCE_UART_EN | DTM0_FORCE_SUSPENDM |
+  V &= ~(DTM0_FORCE_UART_EN | DTM0_FORCE_DRVVBUS | DTM0_FORCE_SUSPENDM |
          DTM0_FORCE_DP_PULLDOWN | DTM0_FORCE_DM_PULLDOWN |
          DTM0_FORCE_XCVRSEL | DTM0_FORCE_TERMSEL | DTM0_FORCE_DATAIN |
+         DTM0_FORCE_OPMODE | DTM0_UTMI_MUXSEL | DTM0_RG_RESET |
          DTM0_RG_DPPULLDOWN | DTM0_RG_DMPULLDOWN |
-         DTM0_RG_XCVRSEL_MASK | DTM0_RG_TERMSEL | DTM0_RG_DATAIN_MASK);
+         DTM0_RG_XCVRSEL_MASK | DTM0_RG_TERMSEL | DTM0_RG_DATAIN_MASK |
+         DTM0_RG_OPMODE_MASK);
   MmioWrite32 (U2PHY_DTM0, V);
 
   V = MmioRead32 (U2PHY_DTM1);
@@ -393,12 +411,14 @@ ConfigureU2PhyHost (
 
   MicroSecondDelay (800);
 
-  // Assert valid A-session VBUS/AVALID, internal U2 port power, and clear SESSEND for xHCI host mode.
+  // Force A-HOST role (IDDIG=0, IDPULLUP=1, VBUSVALID=1, AVALID=1, SESSEND=0, U2 port power=1).
   V = MmioRead32 (U2PHY_DTM1);
-  V &= ~DTM1_RG_SESSEND;
+  V &= ~(DTM1_RG_SESSEND | DTM1_RG_IDDIG | DTM1_RG_BVALID | DTM1_FORCE_BVALID);
   V |= (DTM1_FORCE_VBUSVALID | DTM1_RG_VBUSVALID |
         DTM1_FORCE_AVALID | DTM1_RG_AVALID |
         DTM1_FORCE_SESSEND |
+        DTM1_FORCE_IDDIG |
+        DTM1_FORCE_IDPULLUP | DTM1_RG_IDPULLUP |
         DTM1_FORCE_IP_U2_PORT_POWER | DTM1_RG_IP_U2_PORT_POWER);
   MmioWrite32 (U2PHY_DTM1, V);
 }
@@ -493,7 +513,7 @@ Mt6785XhciEntry (
   }
   for (I = 0; I < NumU2; I++) {
     Val = MmioRead32 (U3D_SSUSB_U2_CTRL (I));
-    Val &= ~(SSUSB_PORT_PDN | SSUSB_PORT_DIS | SSUSB_U2_PORT_OTG_SEL);
+    Val &= ~(SSUSB_PORT_PDN | SSUSB_PORT_DIS | SSUSB_U2_PORT_OTG_SEL | SSUSB_U2_PORT_U2_CG_EN | SSUSB_U2_PORT_OTG_MAC_AUTO | SSUSB_U2_PORT_VBUSV_SEL);
     Val |= SSUSB_PORT_HOST_SEL;
     MmioWrite32 (U3D_SSUSB_U2_CTRL (I), Val);
   }
