@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = IdentityIoMmuLib
+  FILE_GUID                      = A1D4F0C2-73B8-4E6D-9C21-5F8E0B4A2D19
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = IoMmuLib|DXE_DRIVER UEFI_DRIVER
+
+[Sources]
+  IdentityIoMmuLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  UefiBootServicesTableLib

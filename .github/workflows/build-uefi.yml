@@ -113,6 +113,84 @@ jobs:
           cp -f "${{ github.workspace }}/overrides/KeypadDeviceLib.c" \
             Platforms/Xiaomi/begoniaPkg/Library/KeypadDeviceLib/KeypadDeviceLib.c
 
+          # 3. Install RMX2001 USB OTG (MT6785T SSUSB xHCI + MT6360 5V VBUS) stack
+          rm -rf Platforms/Xiaomi/begoniaPkg/Library/IdentityIoMmuLib
+          cp -a "${{ github.workspace }}/overrides/IdentityIoMmuLib" \
+            Platforms/Xiaomi/begoniaPkg/Library/IdentityIoMmuLib
+          rm -rf Platforms/Xiaomi/begoniaPkg/Drivers/Mt6785XhciDxe
+          cp -a "${{ github.workspace }}/overrides/Mt6785XhciDxe" \
+            Platforms/Xiaomi/begoniaPkg/Drivers/Mt6785XhciDxe
+
+          python3 - << 'PY'
+          from pathlib import Path
+
+          # Patch begonia.dsc with USB xHCI host components (idempotent)
+          dsc = Path("Platforms/Xiaomi/begoniaPkg/begonia.dsc")
+          d = dsc.read_text()
+          marker = "Mt6785XhciDxe.inf"
+          if marker not in d:
+              d += (
+                  "\n[Components]\n"
+                  "  begoniaPkg/Drivers/Mt6785XhciDxe/Mt6785XhciDxe.inf\n"
+                  "  MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf {\n"
+                  "    <LibraryClasses>\n"
+                  "      IoMmuLib|begoniaPkg/Library/IdentityIoMmuLib/IdentityIoMmuLib.inf\n"
+                  "  }\n"
+                  "  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf\n"
+              )
+              dsc.write_text(d)
+              print("Patched begonia.dsc with USB xHCI host stack")
+
+          # Patch Include/DXE.inc (idempotent)
+          dxe = Path("Platforms/Xiaomi/begoniaPkg/Include/DXE.inc")
+          x = dxe.read_text()
+          if marker not in x:
+              usb_block = (
+                  "  INF begoniaPkg/Drivers/Mt6785XhciDxe/Mt6785XhciDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf\n"
+              )
+              anchor = "  INF MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf\n"
+              assert anchor in x, "DXE.inc anchor missing"
+              x = x.replace(anchor, anchor + "\n" + usb_block, 1)
+              dxe.write_text(x)
+              print("Patched DXE.inc with USB xHCI host stack")
+
+          # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus (idempotent)
+          linf = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.inf")
+          li = linf.read_text()
+          if "gEfiGlobalVariableGuid" not in li:
+              li += "\n[Guids]\n  gEfiGlobalVariableGuid\n"
+              linf.write_text(li)
+              print("Patched EfiLoader.inf with gEfiGlobalVariableGuid")
+          loader = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.c")
+          l = loader.read_text()
+          if "RmX2001UsbStatus" not in l:
+              old_msg = '  Print (L"SD/UFS read-only; USB unsupported.\\r\\n");'
+              new_msg = (
+                  '  {\n'
+                  '    CHAR16 UsbMsg[160];\n'
+                  '    UINTN UsbSz = sizeof (UsbMsg);\n'
+                  '    if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", '
+                  '&gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {\n'
+                  '      Print (L"USB: %s\\r\\n", UsbMsg);\n'
+                  '    } else {\n'
+                  '      Print (L"USB OTG (xHCI): enabled (no diag var)\\r\\n");\n'
+                  '    }\n'
+                  '  }'
+              )
+              if old_msg in l:
+                  l = l.replace(old_msg, new_msg, 1)
+                  # Ensure GlobalVariable.h is included for gEfiGlobalVariableGuid
+                  if "Guid/GlobalVariable.h" not in l:
+                      l = l.replace("#include <Uefi.h>\n", "#include <Uefi.h>\n#include <Guid/GlobalVariable.h>\n", 1)
+                  loader.write_text(l)
+                  print("Patched EfiLoader.c with USB OTG status output")
+          PY
+
       - name: Build RMX2001 UEFI FD
         run: |
           cd _work/Mu-Silicium
