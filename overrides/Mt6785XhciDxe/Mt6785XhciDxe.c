@@ -75,8 +75,11 @@
 #define MT6360_REG_DEV_INFO         0x00u
 #define MT6360_REG_CHG_CTRL1        0x11u
 #define MT6360_REG_CHG_CTRL13       0x1Du
+#define MT6360_REG_DEVICE_TYPE      0x22u
 #define MT6360_OPA_MODE             BIT0
+#define MT6360_FORCE_SLEEP          BIT3
 #define MT6360_CHG_WDT_EN           BIT7
+#define MT6360_USBCHGEN             BIT7
 
 #define MT6360_TCPC_ADDR            0x4Eu
 #define TCPC_REG_CC_STATUS          0x1Du
@@ -104,12 +107,15 @@
 #define SSUSB_U3_MAC_RST_B_STS      BIT16
 #define SSUSB_XHCI_RST_B_STS        BIT11
 #define SSUSB_SYS125_RST_B_STS      BIT10
+#define SSUSB_SYS60_RST_B_STS       BIT9
+#define SSUSB_U2_MAC_RST_B_STS      BIT24
 #define SSUSB_U2_MAC_SYS_RST_B_STS  BIT0
 #define SSUSB_PORT_DIS              BIT0
 #define SSUSB_PORT_PDN              BIT1
 #define SSUSB_PORT_HOST_SEL         BIT2
 #define SSUSB_U2_PORT_OTG_SEL       BIT7
 #define SSUSB_U2_PORT_U2_CG_EN      BIT3
+#define SSUSB_U2_PORT_PLL_STABLE    BIT6
 #define SSUSB_U2_PORT_OTG_MAC_AUTO  BIT8
 #define SSUSB_U2_PORT_VBUSV_SEL     BIT9
 
@@ -118,8 +124,12 @@
 #define U2PHY_MMIO_SIZE             0x00001000ULL
 #define U2PHY_BASE                  (U2PHY_MMIO_BASE + 0x300u)
 #define U2PHY_ACR0                  (U2PHY_BASE + 0x00u)
+#define U2PHY_ACR5                  (U2PHY_BASE + 0x14u)
 #define U2PHY_ACR6                  (U2PHY_BASE + 0x18u)
+#define U2PHY_ACR3                  (U2PHY_BASE + 0x1cu)
 #define U2PHY_ACR4                  (U2PHY_BASE + 0x20u)
+#define U2PHY_DCR0                  (U2PHY_BASE + 0x60u)
+#define U2PHY_DCR1                  (U2PHY_BASE + 0x64u)
 #define U2PHY_DTM0                  (U2PHY_BASE + 0x68u)
 #define U2PHY_DTM1                  (U2PHY_BASE + 0x6cu)
 
@@ -334,8 +344,9 @@ EnableMt6360OtgVbus (
   OUT CONST CHAR16 **VbusState
   )
 {
-  UINT8  Ctrl1  = 0;
-  UINT8  Ctrl13 = 0;
+  UINT8  Ctrl1   = 0;
+  UINT8  Ctrl13  = 0;
+  UINT8  DevType = 0;
 
   *DevInfo   = 0xFFu;
   *CcStatus  = 0xFFu;
@@ -361,13 +372,20 @@ EnableMt6360OtgVbus (
     return;
   }
 
+  // Disable BC1.2 charger detection so D+/D- lines belong strictly to xHCI host.
+  if (I2c5ReadReg (MT6360_PMU_ADDR, MT6360_REG_DEVICE_TYPE, &DevType)) {
+    DevType &= (UINT8)(~MT6360_USBCHGEN);
+    I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_DEVICE_TYPE, DevType);
+  }
+
   // Disable charger watchdog so 5V OTG boost does not shut down after timeout.
   if (I2c5ReadReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL13, &Ctrl13)) {
     Ctrl13 &= (UINT8)(~MT6360_CHG_WDT_EN);
     I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL13, Ctrl13);
   }
 
-  Ctrl1 |= MT6360_OPA_MODE;
+  // Live Android host value is 0x09 (FORCE_SLEEP | OPA_MODE).
+  Ctrl1 |= (MT6360_OPA_MODE | MT6360_FORCE_SLEEP);
   if (I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL1, Ctrl1)) {
     *VbusState = L"ON";
     MicroSecondDelay (50000);
@@ -381,46 +399,18 @@ ConfigureU2PhyHost (
   VOID
   )
 {
-  UINT32  V;
-
-  // Match RMX2001 phy_recover(): hand full transceiver & D+/D- pulldown control to xHCI MAC.
-  V = MmioRead32 (U2PHY_ACR4);
-  V &= ~(ACR4_GPIO_CTL | ACR4_GPIO_MODE);
-  MmioWrite32 (U2PHY_ACR4, V);
-
-  V = MmioRead32 (U2PHY_DTM0);
-  V &= ~(DTM0_FORCE_UART_EN | DTM0_FORCE_DRVVBUS | DTM0_FORCE_SUSPENDM |
-         DTM0_FORCE_DP_PULLDOWN | DTM0_FORCE_DM_PULLDOWN |
-         DTM0_FORCE_XCVRSEL | DTM0_FORCE_TERMSEL | DTM0_FORCE_DATAIN |
-         DTM0_FORCE_OPMODE | DTM0_UTMI_MUXSEL | DTM0_RG_RESET |
-         DTM0_RG_DPPULLDOWN | DTM0_RG_DMPULLDOWN |
-         DTM0_RG_XCVRSEL_MASK | DTM0_RG_TERMSEL | DTM0_RG_DATAIN_MASK |
-         DTM0_RG_OPMODE_MASK);
-  MmioWrite32 (U2PHY_DTM0, V);
-
-  V = MmioRead32 (U2PHY_DTM1);
-  V &= ~DTM1_RG_UART_EN;
-  MmioWrite32 (U2PHY_DTM1, V);
-
-  V = MmioRead32 (U2PHY_ACR6);
-  V &= ~(ACR6_BC11_SW_EN | ACR6_PHY_REV_MASK | ACR6_DISCTH_MASK);
-  V |= (ACR6_OTG_VBUSCMP_EN | ACR6_DISCTH_VAL);
-  MmioWrite32 (U2PHY_ACR6, V);
-
-  MmioWrite32 (U2PHY_ACR0, MmioRead32 (U2PHY_ACR0) | ACR0_INTR_EN);
-
+  // Exact live-verified RMX2001 Android host register snapshot (usb 1-1: Kingston DT 100 G2).
+  MmioWrite32 (U2PHY_ACR4, 0x0004001Au);
+  MmioWrite32 (U2PHY_ACR0, 0x00463C6Eu);
+  MmioWrite32 (U2PHY_ACR5, 0x00804000u);
+  MmioWrite32 (U2PHY_ACR6, 0x80000472u);
+  MmioWrite32 (U2PHY_ACR3, 0xC0040000u);
+  MmioWrite32 (U2PHY_DCR0, 0x00000402u);
+  MmioWrite32 (U2PHY_DCR1, 0x00000001u);
+  MmioWrite32 (U2PHY_DTM0, 0x02000000u);
   MicroSecondDelay (800);
-
-  // Force A-HOST role (IDDIG=0, IDPULLUP=1, VBUSVALID=1, AVALID=1, SESSEND=0, U2 port power=1).
-  V = MmioRead32 (U2PHY_DTM1);
-  V &= ~(DTM1_RG_SESSEND | DTM1_RG_IDDIG | DTM1_RG_BVALID | DTM1_FORCE_BVALID);
-  V |= (DTM1_FORCE_VBUSVALID | DTM1_RG_VBUSVALID |
-        DTM1_FORCE_AVALID | DTM1_RG_AVALID |
-        DTM1_FORCE_SESSEND |
-        DTM1_FORCE_IDDIG |
-        DTM1_FORCE_IDPULLUP | DTM1_RG_IDPULLUP |
-        DTM1_FORCE_IP_U2_PORT_POWER | DTM1_RG_IP_U2_PORT_POWER);
-  MmioWrite32 (U2PHY_DTM1, V);
+  MmioWrite32 (U2PHY_DTM1, 0x00003E2Eu);
+  MicroSecondDelay (800);
 }
 
 EFI_STATUS
@@ -513,13 +503,14 @@ Mt6785XhciEntry (
   }
   for (I = 0; I < NumU2; I++) {
     Val = MmioRead32 (U3D_SSUSB_U2_CTRL (I));
-    Val &= ~(SSUSB_PORT_PDN | SSUSB_PORT_DIS | SSUSB_U2_PORT_OTG_SEL | SSUSB_U2_PORT_U2_CG_EN | SSUSB_U2_PORT_OTG_MAC_AUTO | SSUSB_U2_PORT_VBUSV_SEL);
-    Val |= SSUSB_PORT_HOST_SEL;
+    Val &= ~(SSUSB_PORT_PDN | SSUSB_PORT_DIS | SSUSB_U2_PORT_OTG_SEL | SSUSB_U2_PORT_OTG_MAC_AUTO | SSUSB_U2_PORT_VBUSV_SEL);
+    Val |= (SSUSB_PORT_HOST_SEL | SSUSB_U2_PORT_U2_CG_EN | SSUSB_U2_PORT_PLL_STABLE);
     MmioWrite32 (U3D_SSUSB_U2_CTRL (I), Val);
   }
   U2Ctl = MmioRead32 (U3D_SSUSB_U2_CTRL (0));
 
-  NeedSts1 = SSUSB_XHCI_RST_B_STS | SSUSB_SYS125_RST_B_STS | BIT8 | BIT0; // REF_RST_B_STS | SYSPLL_STABLE
+  // Android PW_STS1 = 0x01003F0F: requires SYS60_RST_B_STS (BIT9) + U2_MAC_RST_B_STS (BIT24).
+  NeedSts1 = SSUSB_XHCI_RST_B_STS | SSUSB_SYS125_RST_B_STS | SSUSB_SYS60_RST_B_STS | SSUSB_U2_MAC_RST_B_STS | BIT8 | BIT0;
   if (NumU3 > 0u) {
     NeedSts1 |= SSUSB_U3_MAC_RST_B_STS;
   }
@@ -540,6 +531,7 @@ Mt6785XhciEntry (
 
   Hcs1 = MmioRead32 (SSUSB_BASE + 0x04u);
 
+  // Also log U2PHY[0x6c]/ACR6/U2_CTRL/IPPC[0x10] so we verify exact match to live Android (0x1003F0F / 0x3E2E / 0x80000472 / 0x4C)
   UnicodeSPrint (
     Msg,
     sizeof (Msg),
