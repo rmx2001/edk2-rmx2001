@@ -1,0 +1,114 @@
+name: Build RMX2001 UEFI
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Build target (RELEASE or DEBUG)"
+        required: false
+        type: choice
+        options:
+          - RELEASE
+          - DEBUG
+        default: RELEASE
+
+jobs:
+  build-uefi:
+    name: Build Mu-Silicium UEFI (RMX2001)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    env:
+      MU_COMMIT: 44f6c98f76d7e9c0b8458461ce9d5b8b0985f1fc
+      TARGET_MODE: ${{ inputs.target || 'RELEASE' }}
+
+    steps:
+      - name: Checkout rmx2001/edk2-rmx2001
+        uses: actions/checkout@v4
+
+      - name: Install EDK2/Mu build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            git curl tar xz-utils mono-devel build-essential lld uuid-dev \
+            nasm gcc-aarch64-linux-gnu python3 python3-git python3-pip \
+            gettext locales gnupg ca-certificates python3-venv clang llvm
+
+      - name: Clone Mu-Silicium and begonia-UEFI overlay
+        run: |
+          mkdir -p _work
+          git init -q _work/Mu-Silicium
+          cd _work/Mu-Silicium
+          git remote add origin https://github.com/Project-Silicium/Mu-Silicium.git
+          git fetch -q --depth 1 origin "$MU_COMMIT"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+          git clone --depth 1 https://github.com/KiryxaMeow/begonia-UEFI.git "$RUNNER_TEMP/begonia-UEFI"
+
+          # Apply begonia-UEFI overlay (MT6785Pkg, MT6359PmicDxe, begoniaPkg)
+          cp -a "$RUNNER_TEMP/begonia-UEFI/Platforms/." Platforms/
+          cp -a "$RUNNER_TEMP/begonia-UEFI/Silicon/." Silicon/
+          cp -a "$RUNNER_TEMP/begonia-UEFI/Resources/." Resources/
+
+          # Install Python deps
+          python3 -m pip install -r pip-requirements.txt --break-system-packages
+
+          # Run stuart setup/update to pull Mu submodules (Mu_Basecore, Common/Mu, etc.)
+          python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --setup
+          python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py --update
+
+          # Apply Mu_Basecore patches from begonia-UEFI
+          cd Mu_Basecore
+          git apply --whitespace=nowarn "$RUNNER_TEMP/begonia-UEFI/mu-basecore-patches.patch"
+
+      - name: Apply Realme 6 (RMX2001) hardware overrides
+        run: |
+          cd _work/Mu-Silicium
+          python3 - << 'PY'
+          from pathlib import Path
+
+          # 1. Display height: begonia 1080x2340 -> RMX2001 1080x2400
+          disp = Path("Platforms/Xiaomi/begoniaPkg/Library/BegoniaDisplayLib/BegoniaDisplayLib.c")
+          t = disp.read_text()
+          assert "2340" in t, "expected 2340 in BegoniaDisplayLib.c"
+          disp.write_text(t.replace("2340", "2400"))
+
+          dsc = Path("Platforms/Xiaomi/begoniaPkg/begonia.dsc")
+          d = dsc.read_text()
+          d = d.replace("PcdFrameBufferHeight|2340", "PcdFrameBufferHeight|2400")
+          d = d.replace('"Redmi Note 8 Pro"', '"Realme 6"')
+          d = d.replace('"begonia"', '"RMX2001"')
+          d = d.replace('"Redmi_Note_8_Pro"', '"RMX2001"')
+          dsc.write_text(d)
+          print("Patched display 1080x2400 and SMBIOS strings for RMX2001")
+          PY
+
+          # 2. Replace KeypadDeviceLib with RMX2001 verified MT6359 + KP_MEM1 keys
+          cp -f "${{ github.workspace }}/overrides/KeypadDeviceLib.c" \
+            Platforms/Xiaomi/begoniaPkg/Library/KeypadDeviceLib/KeypadDeviceLib.c
+
+      - name: Build RMX2001 UEFI FD
+        run: |
+          cd _work/Mu-Silicium
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          python3 Platforms/Xiaomi/begoniaPkg/DeviceBuild.py \
+            "TARGET=$TARGET_MODE" \
+            "FD_BASE=0x40080000" \
+            "FD_SIZE=0x200000" \
+            "FD_BLOCKS=0x200" \
+            "ENABLE_SECUREBOOT=FALSE"
+          FD="$(find Build/begoniaPkg -name 'SILICIUM_UEFI.fd' | head -n 1)"
+          echo "Built FD: $FD"
+          ls -lh "$FD"
+          cp -f "$FD" "${{ github.workspace }}/UEFI-RMX2001.fd"
+          gzip -9 -c "${{ github.workspace }}/UEFI-RMX2001.fd" > "${{ github.workspace }}/UEFI-RMX2001.fd.gz"
+          ls -lh "${{ github.workspace }}/UEFI-RMX2001.fd" "${{ github.workspace }}/UEFI-RMX2001.fd.gz"
+          sha256sum "${{ github.workspace }}/UEFI-RMX2001.fd" "${{ github.workspace }}/UEFI-RMX2001.fd.gz"
+
+      - name: Upload UEFI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uefi-rmx2001-fd
+          path: |
+            UEFI-RMX2001.fd
+            UEFI-RMX2001.fd.gz
+          retention-days: 30
