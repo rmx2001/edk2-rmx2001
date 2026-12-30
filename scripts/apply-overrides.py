@@ -79,6 +79,14 @@ if "NvtTouchDxe.inf" not in d:
         "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
         "  }\n"
     )
+if "RmxAcpiDxe.inf" not in d:
+    d += (
+        "\n[Components]\n"
+        "  begoniaPkg/Drivers/RmxAcpiDxe/RmxAcpiDxe.inf {\n"
+        "    <BuildOptions>\n"
+        "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+        "  }\n"
+    )
 if "RamoopsSerialPortLib.inf" not in d:
     d += (
         "\n[LibraryClasses]\n"
@@ -115,6 +123,10 @@ if "NvtTouchDxe.inf" not in x:
     anchor3 = "  INF SiliciumPkg/Drivers/KeypadDxe/KeypadDxe.inf\n"
     assert anchor3 in x, "DXE.inc KeypadDxe anchor missing"
     x = x.replace(anchor3, anchor3 + "  INF begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf\n", 1)
+if "RmxAcpiDxe.inf" not in x:
+    anchor4 = "  INF begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf\n"
+    assert anchor4 in x, "DXE.inc NvtTouchDxe anchor missing"
+    x = x.replace(anchor4, anchor4 + "  INF begoniaPkg/Drivers/RmxAcpiDxe/RmxAcpiDxe.inf\n", 1)
 dxe.write_text(x)
 print("Patched DXE.inc")
 
@@ -311,7 +323,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v77 ===\n");
+    RmxLogStr ("\n=== EfiLoader v78 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
