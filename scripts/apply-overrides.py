@@ -115,6 +115,13 @@ if "RamoopsSerialPortLib.inf" not in d:
         "\n[LibraryClasses]\n"
         "  SerialPortLib|begoniaPkg/Library/RamoopsSerialPortLib/RamoopsSerialPortLib.inf\n"
         "  DebugLib|MdePkg/Library/BaseDebugLibSerialPort/BaseDebugLibSerialPort.inf\n"
+        "\n[LibraryClasses.common.DXE_RUNTIME_DRIVER]\n"
+        "  # CRITICAL: NEVER touch physical 0x4D09F000 from OS RuntimeServices after ExitBootServices!\n"
+        "  SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf\n"
+        "  DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf\n"
+        "\n[PcdsFixedAtBuild.common.DXE_RUNTIME_DRIVER]\n"
+        "  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x00\n"
+        "  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x00000000\n"
         "\n[PcdsFixedAtBuild]\n"
         "  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x02\n"
         "  gEfiMdePkgTokenSpaceGuid.PcdDebugClearMemoryValue|0x00\n"
@@ -271,7 +278,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb, OUT EFI_STATUS *LastErr) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v85 ===\n");
+    RmxLogStr ("\n=== EfiLoader v86 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
