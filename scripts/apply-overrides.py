@@ -15,6 +15,13 @@ d = d.replace('"Redmi Note 8 Pro"', '"Realme 6"')
 d = d.replace('"begonia"', '"RMX2001"')
 d = d.replace('"Redmi_Note_8_Pro"', '"RMX2001"')
 
+# 1b. Raise UEFI extra RAM cap from 2 GiB (0xC0000000, largest 536 MiB) -> 3 GiB (0x100000000, +1022 MiB contiguous, 32-bit DMA safe!)
+bmh = Path("Platforms/Xiaomi/begoniaPkg/Include/Library/BegoniaBootMemory.h")
+bm = bmh.read_text()
+if "0xC0000000ULL" in bm:
+    bmh.write_text(bm.replace("0xC0000000ULL", "0x100000000ULL", 1))
+    print("Patched BegoniaBootMemory.h: BEGONIA_EXTRA_RAM_LIMIT 0xC0000000 -> 0x100000000 (3 GiB, DMA-safe)")
+
 # 2. Enable DEBUG() output into RamoopsSerialPortLib on RELEASE builds (without ASSERT deadloops)
 sil_dsc = Path("Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc")
 sd = sil_dsc.read_text()
@@ -248,7 +255,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb, OUT EFI_STATUS *LastErr) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v79 ===\n");
+    RmxLogStr ("\n=== EfiLoader v80 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
