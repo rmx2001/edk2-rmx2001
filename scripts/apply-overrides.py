@@ -15,12 +15,28 @@ d = d.replace('"Redmi Note 8 Pro"', '"Realme 6"')
 d = d.replace('"begonia"', '"RMX2001"')
 d = d.replace('"Redmi_Note_8_Pro"', '"RMX2001"')
 
-# 1b. Unlock FULL 6 GiB RAM (0x40000000..0x1C0000000, +3071 MiB single contiguous block for Windows boot.wim / Linux!)
+# 1b. Unlock FULL 6 GiB RAM (0x40000000..0x1C0000000, +3073 MiB single contiguous block for Windows boot.wim / Linux!)
 bmh = Path("Platforms/Xiaomi/begoniaPkg/Include/Library/BegoniaBootMemory.h")
 bm = bmh.read_text()
 if "0xC0000000ULL" in bm:
     bmh.write_text(bm.replace("0xC0000000ULL", "0x1C0000000ULL", 1))
     print("Patched BegoniaBootMemory.h: BEGONIA_EXTRA_RAM_LIMIT 0xC0000000 -> 0x1C0000000 (FULL 6 GiB)")
+
+# 1c. Reserve RMX2001 mblock_info gaps NOT listed in /reserved-memory (prevents EMI MPU / ATF fatal reset!)
+bmc = Path("Platforms/Xiaomi/begoniaPkg/Library/MemoryMapLib/BootMemory.c")
+bt = bmc.read_text()
+if "RMX2001_MBLOCK_GAPS" not in bt:
+    bm_anchor = "  if (!AddRange (Reserved, &ReservedCount, MAX_RESERVED, Physical, Total) ||\n"
+    assert bm_anchor in bt, "BootMemory.c anchor missing"
+    bm_gaps = (
+        "  /* RMX2001_MBLOCK_GAPS: LK mblock_info excludes these ranges without /reserved-memory nodes */\n"
+        "  AddRange (Reserved, &ReservedCount, MAX_RESERVED, 0x04C080000ULL, 0x00200000ULL);\n"
+        "  AddRange (Reserved, &ReservedCount, MAX_RESERVED, 0x04C400000ULL, 0x00400000ULL);\n"
+        "  AddRange (Reserved, &ReservedCount, MAX_RESERVED, 0x04E000000ULL, 0x08000000ULL);\n"
+        "  AddRange (Reserved, &ReservedCount, MAX_RESERVED, 0x078F20000ULL, 0x01000000ULL);\n"
+    )
+    bmc.write_text(bt.replace(bm_anchor, bm_gaps + bm_anchor, 1))
+    print("Patched BootMemory.c: reserved RMX2001 mblock_info gaps (incl. 0x4E000000..0x56000000 128 MiB)")
 
 # 2. Enable DEBUG() output into RamoopsSerialPortLib on RELEASE builds (without ASSERT deadloops)
 sil_dsc = Path("Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc")
@@ -255,7 +271,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb, OUT EFI_STATUS *LastErr) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v83 ===\n");
+    RmxLogStr ("\n=== EfiLoader v84 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
