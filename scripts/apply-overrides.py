@@ -236,8 +236,8 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
       if (!EFI_ERROR (gBS->HandleProtocol (Kh[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Ti)) && Ti != NULL &&
           !EFI_ERROR (Ti->ReadKeyStroke (Ti, &K))) {
         KeyEv++;
-        Print (L"  KEY[%u] scan=%x uni=%x\r\n", I, K.ScanCode, K.UnicodeChar);
-        AsciiSPrint (Line, sizeof (Line), "INPUT KEY[%u] scan=%x uni=%x\n", I, K.ScanCode, K.UnicodeChar);
+        Print (L"  KEY#%u[%u] scan=%x uni=%x\r\n", KeyEv, I, K.ScanCode, K.UnicodeChar);
+        AsciiSPrint (Line, sizeof (Line), "INPUT KEY#%u[%u] scan=%x uni=%x\n", KeyEv, I, K.ScanCode, K.UnicodeChar);
         RmxLogStr (Line);
         RmxSaveLogToUsb (&SavedUsb, &Err);
         if (K.ScanCode == SCAN_UP || K.UnicodeChar == L'y' || K.UnicodeChar == L'Y') {
