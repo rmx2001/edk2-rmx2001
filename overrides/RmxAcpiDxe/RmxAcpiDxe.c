@@ -130,14 +130,14 @@ RmxAcpiDxeEntryPoint (
     EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION
     );
   mGtdt.CntControlBasePhysicalAddress = 0xFFFFFFFFFFFFFFFFULL;
-  mGtdt.SecPL1TimerGSIV               = 29; /* PPI 13 */
-  mGtdt.SecPL1TimerFlags              = RMX_TIMER_FLAGS;
-  mGtdt.PL1TimerGSIV                  = 30; /* PPI 14 */
-  mGtdt.PL1TimerFlags                 = RMX_TIMER_FLAGS;
-  mGtdt.VirtualPL1TimerGSIV           = 27; /* PPI 11 */
-  mGtdt.VirtualPL1TimerFlags          = RMX_TIMER_FLAGS;
-  mGtdt.PL2TimerGSIV                  = 26; /* PPI 10 */
-  mGtdt.PL2TimerFlags                 = RMX_TIMER_FLAGS;
+  mGtdt.SecurePL1TimerGSIV            = 29; /* PPI 13 */
+  mGtdt.SecurePL1TimerFlags           = RMX_TIMER_FLAGS;
+  mGtdt.NonSecurePL1TimerGSIV         = 30; /* PPI 14 */
+  mGtdt.NonSecurePL1TimerFlags        = RMX_TIMER_FLAGS;
+  mGtdt.VirtualTimerGSIV              = 27; /* PPI 11 */
+  mGtdt.VirtualTimerFlags             = RMX_TIMER_FLAGS;
+  mGtdt.NonSecurePL2TimerGSIV         = 26; /* PPI 10 */
+  mGtdt.NonSecurePL2TimerFlags        = RMX_TIMER_FLAGS;
   mGtdt.CntReadBasePhysicalAddress    = 0xFFFFFFFFFFFFFFFFULL;
 
   Key    = 0;
