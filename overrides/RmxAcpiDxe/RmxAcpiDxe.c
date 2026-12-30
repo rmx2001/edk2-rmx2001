@@ -90,7 +90,7 @@ RmxAcpiDxeEntryPoint (
     EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_REVISION
     );
   mFadt.PreferredPmProfile = EFI_ACPI_6_3_PM_PROFILE_MOBILE;
-  mFadt.Flags              = EFI_ACPI_6_3_HW_REDUCED_ACPI | EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+  mFadt.Flags              = EFI_ACPI_6_3_HW_REDUCED_ACPI;
   mFadt.MinorVersion       = EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_MINOR_REVISION;
   mFadt.ArmBootArch        = EFI_ACPI_6_3_ARM_PSCI_COMPLIANT;
 
@@ -107,8 +107,9 @@ RmxAcpiDxeEntryPoint (
     mMadt.GicC[I].Length                   = sizeof (EFI_ACPI_6_3_GIC_STRUCTURE);
     mMadt.GicC[I].CPUInterfaceNumber       = I;
     mMadt.GicC[I].AcpiProcessorUid         = I;
-    mMadt.GicC[I].Flags                    = EFI_ACPI_6_3_GIC_ENABLED;
-    mMadt.GicC[I].PerformanceInterruptGsiv = 23; /* PPI 7 */
+    /* v83: match begonia-UEFI APIC.aml (CPU0 only, PMU=0) to isolate MT6785T PSCI CPU_ON / A75 crash */
+    mMadt.GicC[I].Flags                    = (I == 0) ? EFI_ACPI_6_3_GIC_ENABLED : 0;
+    mMadt.GicC[I].PerformanceInterruptGsiv = 0;
     mMadt.GicC[I].MPIDR                    = (UINT64)I << 8; /* 0x000..0x700 */
   }
   mMadt.GicD.Type                = EFI_ACPI_6_3_GICD;
