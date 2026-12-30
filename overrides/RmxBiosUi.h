@@ -7,6 +7,7 @@
 
 #include <Guid/Acpi.h>
 #include <IndustryStandard/Acpi63.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DevicePathLib.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/SimpleFileSystem.h>
