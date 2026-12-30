@@ -120,6 +120,9 @@ jobs:
           rm -rf Platforms/Xiaomi/begoniaPkg/Drivers/Mt6785XhciDxe
           cp -a "${{ github.workspace }}/overrides/Mt6785XhciDxe" \
             Platforms/Xiaomi/begoniaPkg/Drivers/Mt6785XhciDxe
+          rm -rf Platforms/Xiaomi/begoniaPkg/Drivers/NvtTouchDxe
+          cp -a "${{ github.workspace }}/overrides/NvtTouchDxe" \
+            Platforms/Xiaomi/begoniaPkg/Drivers/NvtTouchDxe
 
           python3 - << 'PY'
           from pathlib import Path
@@ -146,6 +149,8 @@ jobs:
                   "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
                   "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
               )
+          if "NvtTouchDxe.inf" not in d:
+              d += "\n[Components]\n  begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf\n"
           if "PcdConInConnectOnDemand|FALSE" not in d:
               d += "\n[PcdsFixedAtBuild]\n  gEfiMdeModulePkgTokenSpaceGuid.PcdConInConnectOnDemand|FALSE\n"
           dsc.write_text(d)
@@ -178,6 +183,10 @@ jobs:
                   + "  INF MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n",
                   1,
               )
+          if "NvtTouchDxe.inf" not in x:
+              anchor3 = "  INF SiliciumPkg/Drivers/KeypadDxe/KeypadDxe.inf\n"
+              assert anchor3 in x, "DXE.inc KeypadDxe anchor missing"
+              x = x.replace(anchor3, anchor3 + "  INF begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf\n", 1)
           dxe.write_text(x)
           print("Patched DXE.inc with USB xHCI host + hub/kbd/mouse/storage stack")
 
@@ -300,6 +309,36 @@ jobs:
               assert old_run in xr, "XhcRunHC anchor missing in XhciReg.c"
               xreg.write_text(xr.replace(old_run, new_run, 1))
               print("Patched XhciReg.c to assert PORTSC.PP (BIT9) on start")
+
+          # Patch Mu_Basecore UsbBusDxe/UsbHub.c to synchronously enumerate external hub
+          # downstream ports (fixes 1a40:0101 FE1.1s hub where interrupt IN never fires in BDS/EfiLoader).
+          uhub = Path("Mu_Basecore/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c")
+          uh = uhub.read_text()
+          if "RMX2001_HUB_SYNC_ENUM" not in uh:
+              old_tail = '  DEBUG ((DEBUG_INFO, "UsbHubInit: hub %d initialized\\n", HubDev->Address));\n  return Status;'
+              new_tail = (
+                  '  /* RMX2001_HUB_SYNC_ENUM: enumerate already-attached downstream hub ports synchronously */\n'
+                  '  {\n'
+                  '    EFI_STATUS  UsbEnumeratePort (IN USB_INTERFACE *HubIf, IN UINT8 Port);\n'
+                  '    UINT8       PortIdx;\n'
+                  '    gBS->Stall (200000);\n'
+                  '    for (PortIdx = 0; PortIdx < HubIf->NumOfPort; PortIdx++) {\n'
+                  '      UsbEnumeratePort (HubIf, PortIdx);\n'
+                  '    }\n'
+                  '  }\n'
+                  '  DEBUG ((DEBUG_INFO, "UsbHubInit: hub %d initialized\\n", HubDev->Address));\n'
+                  '  return Status;'
+              )
+              assert old_tail in uh, "UsbHubInit tail anchor missing in UsbHub.c"
+              uh = uh.replace(old_tail, new_tail, 1)
+              # Also keep going if async interrupt submit returned an error
+              uh = uh.replace(
+                  '    gBS->CloseEvent (HubIf->HubNotify);\n    HubIf->HubNotify = NULL;\n\n    return Status;',
+                  '    gBS->CloseEvent (HubIf->HubNotify);\n    HubIf->HubNotify = NULL;\n    Status = EFI_SUCCESS;',
+                  1,
+              )
+              uhub.write_text(uh)
+              print("Patched UsbHub.c to synchronously enumerate external USB hub ports")
           PY
 
       - name: Build RMX2001 UEFI FD
