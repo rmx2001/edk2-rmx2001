@@ -123,25 +123,64 @@ jobs:
           rm -rf Platforms/Xiaomi/begoniaPkg/Drivers/NvtTouchDxe
           cp -a "${{ github.workspace }}/overrides/NvtTouchDxe" \
             Platforms/Xiaomi/begoniaPkg/Drivers/NvtTouchDxe
+          rm -rf Platforms/Xiaomi/begoniaPkg/Library/RamoopsSerialPortLib
+          cp -a "${{ github.workspace }}/overrides/RamoopsSerialPortLib" \
+            Platforms/Xiaomi/begoniaPkg/Library/RamoopsSerialPortLib
 
           python3 - << 'PY'
           from pathlib import Path
 
-          # Patch begonia.dsc with USB xHCI host + hub/keyboard/mouse/storage stack (idempotent)
+          # Map Android ramoops console (0x4D09F000, 256 KiB) as reserved write-through memory
+          # right before "Display Reserved" so RamoopsSerialPortLib & EfiLoader persist logs safely.
+          mmap = Path("Platforms/Xiaomi/begoniaPkg/Library/MemoryMapLib/MemoryMapLib.c")
+          mm = mmap.read_text()
+          if "Ramoops Console" not in mm:
+              disp_anchor = '  {"Display Reserved",   0,          0,          AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH}'
+              assert disp_anchor in mm, "Display Reserved anchor missing in MemoryMapLib.c"
+              mm = mm.replace(
+                  disp_anchor,
+                  '  {"Ramoops Console",    0x4D09F000, 0x00040000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH},\n'
+                  + disp_anchor,
+                  1,
+              )
+              mmap.write_text(mm)
+              print("Patched MemoryMapLib.c with Ramoops Console (0x4D09F000, 256 KiB)")
+
+          # Patch begonia.dsc with USB xHCI host + hub/keyboard/mouse/storage stack + Ramoops logging
           dsc = Path("Platforms/Xiaomi/begoniaPkg/begonia.dsc")
           d = dsc.read_text()
           marker = "Mt6785XhciDxe.inf"
           if marker not in d:
               d += (
                   "\n[Components]\n"
-                  "  begoniaPkg/Drivers/Mt6785XhciDxe/Mt6785XhciDxe.inf\n"
+                  "  begoniaPkg/Drivers/Mt6785XhciDxe/Mt6785XhciDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
                   "  MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf {\n"
                   "    <LibraryClasses>\n"
                   "      IoMmuLib|begoniaPkg/Library/IdentityIoMmuLib/IdentityIoMmuLib.inf\n"
                   "  }\n"
-                  "  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf\n"
-                  "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
-                  "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
+                  "  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
+                  "  MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
+                  "  MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
               )
           if "UsbMouseDxe.inf" not in d:
               d += (
@@ -150,11 +189,27 @@ jobs:
                   "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
               )
           if "NvtTouchDxe.inf" not in d:
-              d += "\n[Components]\n  begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf\n"
+              d += (
+                  "\n[Components]\n"
+                  "  begoniaPkg/Drivers/NvtTouchDxe/NvtTouchDxe.inf {\n"
+                  "    <BuildOptions>\n"
+                  "      *_*_*_CC_FLAGS = -UMDEPKG_NDEBUG\n"
+                  "  }\n"
+              )
+          if "RamoopsSerialPortLib.inf" not in d:
+              d += (
+                  "\n[LibraryClasses]\n"
+                  "  SerialPortLib|begoniaPkg/Library/RamoopsSerialPortLib/RamoopsSerialPortLib.inf\n"
+                  "  DebugLib|MdePkg/Library/BaseDebugLibSerialPort/BaseDebugLibSerialPort.inf\n"
+                  "\n[PcdsFixedAtBuild]\n"
+                  "  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x01\n"
+                  "  gEfiMdePkgTokenSpaceGuid.PcdDebugClearMemoryValue|0x00\n"
+                  "  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F\n"
+              )
           if "PcdConInConnectOnDemand|FALSE" not in d:
               d += "\n[PcdsFixedAtBuild]\n  gEfiMdeModulePkgTokenSpaceGuid.PcdConInConnectOnDemand|FALSE\n"
           dsc.write_text(d)
-          print("Patched begonia.dsc with USB xHCI host + mouse + eager ConIn")
+          print("Patched begonia.dsc with USB xHCI host + mouse + NvtTouch + RamoopsSerialPortLib")
 
           # Patch Include/DXE.inc (idempotent)
           dxe = Path("Platforms/Xiaomi/begoniaPkg/Include/DXE.inc")
@@ -190,11 +245,13 @@ jobs:
           dxe.write_text(x)
           print("Patched DXE.inc with USB xHCI host + hub/kbd/mouse/storage stack")
 
-          # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus and live xHCI/USB counts (idempotent)
+          # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus, live xHCI/USB/Abs counts,
+          # mirror diagnostics into ramoops (0x4D09F000), and save \rmx2001-uefi.log to writable FAT32 USB.
           linf = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.inf")
           li = linf.read_text()
-          if "IoLib" not in li:
-              li = li.replace("  BaseMemoryLib\n", "  BaseMemoryLib\n  IoLib\n", 1)
+          for lib in ("IoLib", "PrintLib", "CacheMaintenanceLib"):
+              if f"  {lib}\n" not in li:
+                  li = li.replace("  BaseMemoryLib\n", f"  BaseMemoryLib\n  {lib}\n", 1)
           if "gEfiUsb2HcProtocolGuid" not in li:
               li = li.replace(
                   "  gEfiUnicodeCollation2ProtocolGuid\n",
@@ -203,23 +260,80 @@ jobs:
                   "  gEfiUsb2HcProtocolGuid\n"
                   "  gEfiUsbIoProtocolGuid\n"
                   "  gEfiSimpleTextInProtocolGuid\n"
-                  "  gEfiSimplePointerProtocolGuid\n",
+                  "  gEfiSimplePointerProtocolGuid\n"
+                  "  gEfiAbsolutePointerProtocolGuid\n",
                   1,
               )
           if "gEfiGlobalVariableGuid" not in li:
               li += "\n[Guids]\n  gEfiGlobalVariableGuid\n"
           linf.write_text(li)
-          print("Patched EfiLoader.inf with USB diagnostic protocols/IoLib")
+          print("Patched EfiLoader.inf with USB/Abs/Print/CacheMaintenance libs")
           loader = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.c")
           l = loader.read_text()
           if "RmX2001UsbStatus" not in l:
+              helpers = (
+                  "#include <Uefi.h>\n"
+                  "#include <Guid/GlobalVariable.h>\n"
+                  "#include <Library/CacheMaintenanceLib.h>\n"
+                  "#include <Library/IoLib.h>\n"
+                  "#include <Library/PrintLib.h>\n"
+                  "#include <Protocol/PciIo.h>\n"
+                  "#include <Protocol/Usb2HostController.h>\n"
+                  "#include <Protocol/UsbIo.h>\n"
+                  "#include <Protocol/SimpleTextIn.h>\n"
+                  "#include <Protocol/SimplePointer.h>\n"
+                  "#include <Protocol/AbsolutePointer.h>\n"
+                  "\n#define RMX_PLOG_BASE 0x4D09F000ULL\n"
+                  "#define RMX_PLOG_TOT  0x00040000u\n"
+                  "#define RMX_PLOG_SIG  0x43474244u\n"
+                  "typedef struct { UINT32 Sig; UINT32 Start; UINT32 Size; } RMX_PLOG_HDR;\n"
+                  "#define RMX_PLOG_CAP  (RMX_PLOG_TOT - (UINT32)sizeof (RMX_PLOG_HDR))\n"
+                  "STATIC VOID RmxLogStr (CONST CHAR8 *S) {\n"
+                  "  volatile RMX_PLOG_HDR *H = (volatile RMX_PLOG_HDR *)(UINTN)RMX_PLOG_BASE;\n"
+                  "  volatile UINT8 *D = (volatile UINT8 *)(UINTN)(RMX_PLOG_BASE + sizeof (RMX_PLOG_HDR));\n"
+                  "  if (H->Sig != RMX_PLOG_SIG || H->Start >= RMX_PLOG_CAP || H->Size > RMX_PLOG_CAP) { H->Sig = RMX_PLOG_SIG; H->Start = 0; H->Size = 0; }\n"
+                  "  UINT32 At = H->Start, Sz = H->Size;\n"
+                  "  while (S && *S) { D[At] = (UINT8)*S++; if (++At == RMX_PLOG_CAP) At = 0; if (Sz < RMX_PLOG_CAP) Sz++; }\n"
+                  "  H->Start = At; H->Size = Sz;\n"
+                  "  WriteBackDataCacheRange ((VOID *)(UINTN)RMX_PLOG_BASE, RMX_PLOG_TOT);\n"
+                  "}\n"
+                  "STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {\n"
+                  "  volatile RMX_PLOG_HDR *H = (volatile RMX_PLOG_HDR *)(UINTN)RMX_PLOG_BASE;\n"
+                  "  volatile UINT8 *D = (volatile UINT8 *)(UINTN)(RMX_PLOG_BASE + sizeof (RMX_PLOG_HDR));\n"
+                  "  UINT32 Sz = (H->Sig == RMX_PLOG_SIG && H->Start < RMX_PLOG_CAP && H->Size <= RMX_PLOG_CAP) ? H->Size : 0;\n"
+                  "  *SavedUsb = FALSE;\n"
+                  "  if (Sz == 0) return 0;\n"
+                  "  UINT8 *Lin = AllocatePool (Sz);\n"
+                  "  if (Lin == NULL) return Sz;\n"
+                  "  UINT32 Begin = (H->Size < RMX_PLOG_CAP) ? 0 : H->Start;\n"
+                  "  for (UINT32 I = 0; I < Sz; I++) { Lin[I] = D[(Begin + I) % RMX_PLOG_CAP]; }\n"
+                  "  EFI_HANDLE *Fh = NULL; UINTN Fn = 0;\n"
+                  "  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Fn, &Fh)) && Fh) {\n"
+                  "    for (UINTN I = 0; I < Fn; I++) {\n"
+                  "      EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL; EFI_FILE_PROTOCOL *Rt = NULL; EFI_FILE_PROTOCOL *Lf = NULL;\n"
+                  "      if (EFI_ERROR (gBS->HandleProtocol (Fh[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs))) continue;\n"
+                  "      if (EFI_ERROR (Fs->OpenVolume (Fs, &Rt))) continue;\n"
+                  "      if (!EFI_ERROR (Rt->Open (Rt, &Lf, L\"\\\\rmx2001-uefi.log\", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {\n"
+                  "        UINTN Ws = Sz;\n"
+                  "        if (!EFI_ERROR (Lf->Write (Lf, &Ws, Lin))) { Lf->Flush (Lf); *SavedUsb = TRUE; }\n"
+                  "        Lf->Close (Lf);\n"
+                  "      }\n"
+                  "      Rt->Close (Rt);\n"
+                  "    }\n"
+                  "    FreePool (Fh);\n"
+                  "  }\n"
+                  "  FreePool (Lin);\n"
+                  "  return Sz;\n"
+                  "}\n"
+              )
               old_msg = '  Print (L"SD/UFS read-only; USB unsupported.\\r\\n");'
               new_msg = (
                   '  {\n'
                   '    CHAR16 UsbMsg[220];\n'
+                  '    CHAR8 Line[280];\n'
                   '    UINTN UsbSz = sizeof (UsbMsg);\n'
                   '    EFI_HANDLE *Uh = NULL;\n'
-                  '    UINTN PciCnt = 0, HcCnt = 0, IoCnt = 0, KeyCnt = 0, PtrCnt = 0;\n'
+                  '    UINTN PciCnt = 0, HcCnt = 0, IoCnt = 0, KeyCnt = 0, PtrCnt = 0, AbsCnt = 0;\n'
                   '    UINT32 Cap = MmioRead32 (0x11200000ULL);\n'
                   '    UINT32 CapLen = Cap & 0xFFu;\n'
                   '    UINT32 Hcs1 = MmioRead32 (0x11200004ULL);\n'
@@ -229,17 +343,24 @@ jobs:
                   '    UINT32 Sts = MmioRead32 (0x11200000ULL + CapLen + 0x04u);\n'
                   '    UINT32 P0 = MmioRead32 (0x11200000ULL + CapLen + 0x400u);\n'
                   '    UINT32 Dmon = MmioRead32 (0x11E40374ULL);\n'
+                  '    BOOLEAN SavedUsb = FALSE;\n'
+                  '    UINT32 LogSz = 0;\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &PciCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsb2HcProtocolGuid, NULL, &HcCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &IoCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    RmxLogStr ("\\n=== EfiLoader v71 ===\\n");\n'
                   '    if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", '
                   '&gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {\n'
                   '      Print (L"USB: %s\\r\\n", UsbMsg);\n'
+                  '      AsciiSPrint (Line, sizeof (Line), "USB: %s\\n", UsbMsg); RmxLogStr (Line);\n'
                   '    }\n'
                   '    Print (L"xHCI: cap=%x hcs1=%x db=%x rts=%x cmd=%x sts=%x\\r\\n", CapLen, Hcs1, DbOff, RtsOff, Cmd, Sts);\n'
-                  '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u Ptr=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt, PtrCnt);\n'
+                  '    AsciiSPrint (Line, sizeof (Line), "xHCI: cap=%x hcs1=%x db=%x rts=%x cmd=%x sts=%x\\n", CapLen, Hcs1, DbOff, RtsOff, Cmd, Sts); RmxLogStr (Line);\n'
+                  '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u Ptr=%u Abs=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt, PtrCnt, AbsCnt);\n'
+                  '    AsciiSPrint (Line, sizeof (Line), "Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u Ptr=%u Abs=%u\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt, PtrCnt, AbsCnt); RmxLogStr (Line);\n'
                   '    {\n'
                   '      EFI_HANDLE *Ih = NULL; UINTN In = 0, Ii;\n'
                   '      if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &In, &Ih)) && Ih) {\n'
@@ -251,29 +372,27 @@ jobs:
                   '              !EFI_ERROR (Ui->UsbGetDeviceDescriptor (Ui, &Dd)) &&\n'
                   '              !EFI_ERROR (Ui->UsbGetInterfaceDescriptor (Ui, &Id))) {\n'
                   '            Print (L"  USB[%u]: %04x:%04x cls=%02x/%02x/%02x ep0=%u\\r\\n", Ii, Dd.IdVendor, Dd.IdProduct, Id.InterfaceClass, Id.InterfaceSubClass, Id.InterfaceProtocol, Dd.MaxPacketSize0);\n'
+                  '            AsciiSPrint (Line, sizeof (Line), "  USB[%u]: %04x:%04x cls=%02x/%02x/%02x ep0=%u\\n", Ii, Dd.IdVendor, Dd.IdProduct, Id.InterfaceClass, Id.InterfaceSubClass, Id.InterfaceProtocol, Dd.MaxPacketSize0); RmxLogStr (Line);\n'
                   '          }\n'
                   '        }\n'
                   '        FreePool (Ih);\n'
                   '      }\n'
                   '    }\n'
                   '    Print (L"PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\\r\\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL));\n'
+                  '    AsciiSPrint (Line, sizeof (Line), "PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL)); RmxLogStr (Line);\n'
+                  '    LogSz = RmxSaveLogToUsb (&SavedUsb);\n'
+                  '    Print (L"Log: ramoops=%uB usb=%s\\r\\n", LogSz, SavedUsb ? L"SAVED (\\\\rmx2001-uefi.log)" : L"none");\n'
                   '  }'
               )
               if old_msg in l:
+                  l = l.replace("#include <Uefi.h>\n", helpers, 1)
                   l = l.replace(old_msg, new_msg, 1)
-                  inc = (
-                      "#include <Uefi.h>\n"
-                      "#include <Guid/GlobalVariable.h>\n"
-                      "#include <Library/IoLib.h>\n"
-                      "#include <Protocol/PciIo.h>\n"
-                      "#include <Protocol/Usb2HostController.h>\n"
-                      "#include <Protocol/UsbIo.h>\n"
-                      "#include <Protocol/SimpleTextIn.h>\n"
-                      "#include <Protocol/SimplePointer.h>\n"
-                  )
-                  l = l.replace("#include <Uefi.h>\n", inc, 1)
+                  old_ret = "  return LastStatus;\n}"
+                  new_ret = "  { BOOLEAN Dummy = FALSE; RmxSaveLogToUsb (&Dummy); }\n  return LastStatus;\n}"
+                  if old_ret in l:
+                      l = l.replace(old_ret, new_ret, 1)
                   loader.write_text(l)
-                  print("Patched EfiLoader.c with live xHCI/USB diagnostics")
+                  print("Patched EfiLoader.c with live diagnostics + ramoops + USB FAT32 logger")
 
           # Patch Mu_Basecore XhciDxe to assert PORTSC.PP (BIT9) after XhcRunHC()
           # Required on bare-metal MT6785T SSUSB where PORTSC starts powered-off (0x1C0).
@@ -321,9 +440,11 @@ jobs:
                   '  {\n'
                   '    EFI_STATUS  UsbEnumeratePort (IN USB_INTERFACE *HubIf, IN UINT8 Port);\n'
                   '    UINT8       PortIdx;\n'
+                  '    DEBUG ((DEBUG_ERROR, "RMX2001 HUB addr=%u numPorts=%u\\n", HubDev->Address, HubIf->NumOfPort));\n'
                   '    gBS->Stall (200000);\n'
                   '    for (PortIdx = 0; PortIdx < HubIf->NumOfPort; PortIdx++) {\n'
-                  '      UsbEnumeratePort (HubIf, PortIdx);\n'
+                  '      EFI_STATUS PortSt = UsbEnumeratePort (HubIf, PortIdx);\n'
+                  '      DEBUG ((DEBUG_ERROR, "RMX2001 HUB port=%u enum=%r\\n", PortIdx, PortSt));\n'
                   '    }\n'
                   '  }\n'
                   '  DEBUG ((DEBUG_INFO, "UsbHubInit: hub %d initialized\\n", HubDev->Address));\n'

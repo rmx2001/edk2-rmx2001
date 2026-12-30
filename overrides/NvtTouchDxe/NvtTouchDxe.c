@@ -71,10 +71,13 @@ STATIC EFI_ABSOLUTE_POINTER_MODE  mMode = {
   EFI_ABSP_SupportsAltActive
 };
 
-STATIC EFI_ABSOLUTE_POINTER_STATE  mLastState;
-STATIC BOOLEAN                     mHasUpdate = FALSE;
-STATIC EFI_EVENT                   mPollTimer = NULL;
+STATIC EFI_ABSOLUTE_POINTER_STATE     mLastState;
+STATIC BOOLEAN                        mHasUpdate   = FALSE;
+STATIC EFI_EVENT                      mPollTimer   = NULL;
 STATIC EFI_ABSOLUTE_POINTER_PROTOCOL  mAbsPtr;
+STATIC UINT32                         mPollLogs    = 0;
+STATIC UINT32                         mEventLogs   = 0;
+STATIC UINT32                         mErrLogs     = 0;
 
 STATIC EFI_STATUS
 MapMmio (EFI_PHYSICAL_ADDRESS Base, UINT64 Len)
@@ -224,8 +227,8 @@ NvtPollCallback (IN EFI_EVENT Event, IN VOID *Context)
   (VOID)Event;
   (VOID)Context;
 
-  // Skip SPI read if IRQ is high and finger wasn't down.
-  if (GpioGet (NVT_PIN_IRQ) != 0u && mLastState.ActiveButtons == 0u) {
+  // Skip SPI read if IRQ is high and finger wasn't down (still probe first 2 ticks for diagnostics).
+  if (GpioGet (NVT_PIN_IRQ) != 0u && mLastState.ActiveButtons == 0u && mPollLogs >= 2u) {
     return;
   }
 
@@ -233,7 +236,21 @@ NvtPollCallback (IN EFI_EVENT Event, IN VOID *Context)
   ZeroMem (Rx, sizeof (Rx));
   Tx[0] = 0x00u;
   if (SpiXfer (Pg, NULL, 3u) != 0 || SpiXfer (Tx, Rx, 66u) != 0) {
+    if (mErrLogs < 5u) {
+      mErrLogs++;
+      DEBUG ((DEBUG_ERROR, "NVT: SpiXfer FAIL irq=%u rst=%u\n", GpioGet (NVT_PIN_IRQ), GpioGet (NVT_PIN_RESET)));
+    }
     return;
+  }
+
+  if (mPollLogs < 2u) {
+    mPollLogs++;
+    DEBUG ((
+      DEBUG_ERROR,
+      "NVT: poll#%u irq=%u ev=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+      mPollLogs, GpioGet (NVT_PIN_IRQ),
+      Rx[2], Rx[3], Rx[4], Rx[5], Rx[6], Rx[7], Rx[8], Rx[9], Rx[10], Rx[11], Rx[12], Rx[13]
+      ));
   }
 
   // Rx[1] is dummy; point slot 0 starts at Rx[2].
@@ -263,6 +280,10 @@ NvtPollCallback (IN EFI_EVENT Event, IN VOID *Context)
     mLastState.CurrentZ      = 0;
     mLastState.ActiveButtons = Down ? EFI_ABSP_TouchActive : 0u;
     mHasUpdate               = TRUE;
+    if (mEventLogs < 8u) {
+      mEventLogs++;
+      DEBUG ((DEBUG_ERROR, "NVT: touch down=%u x=%lu y=%lu\n", Down ? 1u : 0u, TouchX, TouchY));
+    }
     if (mAbsPtr.WaitForInput != NULL) {
       gBS->SignalEvent (mAbsPtr.WaitForInput);
     }
@@ -332,6 +353,23 @@ NvtTouchEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   NvtHwInit ();
   ZeroMem (&mLastState, sizeof (mLastState));
+  {
+    UINT8  IdPg[3] = { 0xFFu, (UINT8)((0x1F64Eu >> 15) & 0xFFu), (UINT8)((0x1F64Eu >> 7) & 0xFFu) };
+    UINT8  IdTx[8] = { 0x4Eu, 0, 0, 0, 0, 0, 0, 0 };
+    UINT8  IdRx[8] = { 0 };
+    UINT8  FwPg[3] = { 0xFFu, (UINT8)((NVT_EVENT_BUF >> 15) & 0xFFu), (UINT8)((NVT_EVENT_BUF >> 7) & 0xFFu) };
+    UINT8  FwTx[10] = { 0x78u, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    UINT8  FwRx[10] = { 0 };
+    INT32  R1 = (SpiXfer (IdPg, NULL, 3u) == 0) ? SpiXfer (IdTx, IdRx, 8u) : -1;
+    INT32  R2 = (SpiXfer (FwPg, NULL, 3u) == 0) ? SpiXfer (FwTx, FwRx, 10u) : -1;
+    DEBUG ((
+      DEBUG_ERROR,
+      "NVT: entry irq=%u rst=%u idR=%d id=%02x %02x %02x %02x %02x %02x fwR=%d fw=%02x %02x %02x %02x\n",
+      GpioGet (NVT_PIN_IRQ), GpioGet (NVT_PIN_RESET),
+      R1, IdRx[2], IdRx[3], IdRx[4], IdRx[5], IdRx[6], IdRx[7],
+      R2, FwRx[2], FwRx[3], FwRx[4], FwRx[5]
+      ));
+  }
 
   mAbsPtr.Reset = NvtReset;
   mAbsPtr.GetState = NvtGetState;
