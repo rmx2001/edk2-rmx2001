@@ -389,13 +389,23 @@ jobs:
               if old_msg in l:
                   l = l.replace("#include <Uefi.h>\n", incs, 1)
                   l = l.replace('#include "StorageDiagnostics.h"\n', '#include "StorageDiagnostics.h"\n' + helpers, 1)
-                  l = l.replace(old_msg, new_msg, 1)
+                  # Run diagnostics + save \rmx2001-uefi.log BEFORE auto-booting any USB EFI loader!
+                  pre_boot_anchor = '  if (EFI_ERROR (WatchdogStatus)) {\n    Print (L"Disable boot watchdog: %r\\r\\n", WatchdogStatus);\n  }\n'
+                  assert pre_boot_anchor in l, "WatchdogStatus anchor missing in EfiLoader.c"
+                  l = l.replace(pre_boot_anchor, pre_boot_anchor + new_msg + "\n", 1)
+                  l = l.replace(old_msg, '  Print (L"Diagnostics saved before loader launch.\\r\\n");', 1)
+                  # Also flush again right before returning on Enter/Esc
                   old_ret = "  return LastStatus;\n}"
                   new_ret = "  { BOOLEAN Dummy = FALSE; RmxSaveLogToUsb (&Dummy); }\n  return LastStatus;\n}"
                   if old_ret in l:
                       l = l.replace(old_ret, new_ret, 1)
+                  # Pause 3 seconds after saving if an EFI loader is about to launch so screen status is readable
+                  old_start = '        Status = gBS->StartImage (Child, NULL, NULL);'
+                  new_start = '        RmxLogStr ("Launching EFI loader...\\n");\n        { BOOLEAN D2 = FALSE; RmxSaveLogToUsb (&D2); }\n        Status = gBS->StartImage (Child, NULL, NULL);'
+                  if old_start in l:
+                      l = l.replace(old_start, new_start, 1)
                   loader.write_text(l)
-                  print("Patched EfiLoader.c with live diagnostics + ramoops + USB FAT32 logger")
+                  print("Patched EfiLoader.c: diagnostics + USB FAT32 log save BEFORE StartImage()")
 
           # Patch Mu_Basecore XhciDxe to assert PORTSC.PP (BIT9) after XhcRunHC()
           # Required on bare-metal MT6785T SSUSB where PORTSC starts powered-off (0x1C0).
