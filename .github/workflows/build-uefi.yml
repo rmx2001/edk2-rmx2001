@@ -271,7 +271,7 @@ jobs:
           loader = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.c")
           l = loader.read_text()
           if "RmX2001UsbStatus" not in l:
-              helpers = (
+              incs = (
                   "#include <Uefi.h>\n"
                   "#include <Guid/GlobalVariable.h>\n"
                   "#include <Library/CacheMaintenanceLib.h>\n"
@@ -283,6 +283,8 @@ jobs:
                   "#include <Protocol/SimpleTextIn.h>\n"
                   "#include <Protocol/SimplePointer.h>\n"
                   "#include <Protocol/AbsolutePointer.h>\n"
+              )
+              helpers = (
                   "\n#define RMX_PLOG_BASE 0x4D09F000ULL\n"
                   "#define RMX_PLOG_TOT  0x00040000u\n"
                   "#define RMX_PLOG_SIG  0x43474244u\n"
@@ -385,7 +387,8 @@ jobs:
                   '  }'
               )
               if old_msg in l:
-                  l = l.replace("#include <Uefi.h>\n", helpers, 1)
+                  l = l.replace("#include <Uefi.h>\n", incs, 1)
+                  l = l.replace('#include "StorageDiagnostics.h"\n', '#include "StorageDiagnostics.h"\n' + helpers, 1)
                   l = l.replace(old_msg, new_msg, 1)
                   old_ret = "  return LastStatus;\n}"
                   new_ret = "  { BOOLEAN Dummy = FALSE; RmxSaveLogToUsb (&Dummy); }\n  return LastStatus;\n}"
