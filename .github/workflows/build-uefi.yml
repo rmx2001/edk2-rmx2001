@@ -124,7 +124,7 @@ jobs:
           python3 - << 'PY'
           from pathlib import Path
 
-          # Patch begonia.dsc with USB xHCI host components (idempotent)
+          # Patch begonia.dsc with USB xHCI host + hub/keyboard/mouse/storage stack (idempotent)
           dsc = Path("Platforms/Xiaomi/begoniaPkg/begonia.dsc")
           d = dsc.read_text()
           marker = "Mt6785XhciDxe.inf"
@@ -137,9 +137,19 @@ jobs:
                   "      IoMmuLib|begoniaPkg/Library/IdentityIoMmuLib/IdentityIoMmuLib.inf\n"
                   "  }\n"
                   "  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
               )
-              dsc.write_text(d)
-              print("Patched begonia.dsc with USB xHCI host stack")
+          if "UsbMouseDxe.inf" not in d:
+              d += (
+                  "\n[Components]\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
+                  "  MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
+              )
+          if "PcdConInConnectOnDemand|FALSE" not in d:
+              d += "\n[PcdsFixedAtBuild]\n  gEfiMdeModulePkgTokenSpaceGuid.PcdConInConnectOnDemand|FALSE\n"
+          dsc.write_text(d)
+          print("Patched begonia.dsc with USB xHCI host + mouse + eager ConIn")
 
           # Patch Include/DXE.inc (idempotent)
           dxe = Path("Platforms/Xiaomi/begoniaPkg/Include/DXE.inc")
@@ -152,12 +162,24 @@ jobs:
                   "  INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf\n"
                   "  INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf\n"
                   "  INF MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
+                  "  INF MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n"
               )
               anchor = "  INF MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf\n"
               assert anchor in x, "DXE.inc anchor missing"
               x = x.replace(anchor, anchor + "\n" + usb_block, 1)
-              dxe.write_text(x)
-              print("Patched DXE.inc with USB xHCI host stack")
+          if "UsbMouseDxe.inf" not in x:
+              anchor2 = "  INF MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf\n"
+              assert anchor2 in x, "DXE.inc UsbKbDxe anchor missing"
+              x = x.replace(
+                  anchor2,
+                  anchor2
+                  + "  INF MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
+                  + "  INF MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n",
+                  1,
+              )
+          dxe.write_text(x)
+          print("Patched DXE.inc with USB xHCI host + hub/kbd/mouse/storage stack")
 
           # Patch EfiLoader.inf + EfiLoader.c to display RmX2001UsbStatus and live xHCI/USB counts (idempotent)
           linf = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.inf")
@@ -171,7 +193,8 @@ jobs:
                   "  gEfiPciIoProtocolGuid\n"
                   "  gEfiUsb2HcProtocolGuid\n"
                   "  gEfiUsbIoProtocolGuid\n"
-                  "  gEfiSimpleTextInProtocolGuid\n",
+                  "  gEfiSimpleTextInProtocolGuid\n"
+                  "  gEfiSimplePointerProtocolGuid\n",
                   1,
               )
           if "gEfiGlobalVariableGuid" not in li:
@@ -187,7 +210,7 @@ jobs:
                   '    CHAR16 UsbMsg[220];\n'
                   '    UINTN UsbSz = sizeof (UsbMsg);\n'
                   '    EFI_HANDLE *Uh = NULL;\n'
-                  '    UINTN PciCnt = 0, HcCnt = 0, IoCnt = 0, KeyCnt = 0;\n'
+                  '    UINTN PciCnt = 0, HcCnt = 0, IoCnt = 0, KeyCnt = 0, PtrCnt = 0;\n'
                   '    UINT32 Cap = MmioRead32 (0x11200000ULL);\n'
                   '    UINT32 CapLen = Cap & 0xFFu;\n'
                   '    UINT32 Hcs1 = MmioRead32 (0x11200004ULL);\n'
@@ -201,12 +224,13 @@ jobs:
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsb2HcProtocolGuid, NULL, &HcCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &IoCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
+                  '    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }\n'
                   '    if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", '
                   '&gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {\n'
                   '      Print (L"USB: %s\\r\\n", UsbMsg);\n'
                   '    }\n'
                   '    Print (L"xHCI: cap=%x hcs1=%x db=%x rts=%x cmd=%x sts=%x\\r\\n", CapLen, Hcs1, DbOff, RtsOff, Cmd, Sts);\n'
-                  '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt);\n'
+                  '    Print (L"Port0=%x DMON1=%x | Pci=%u Hc=%u UsbIo=%u Key=%u Ptr=%u\\r\\n", P0, Dmon, PciCnt, HcCnt, IoCnt, KeyCnt, PtrCnt);\n'
                   '    Print (L"PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\\r\\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL));\n'
                   '  }'
               )
@@ -220,6 +244,7 @@ jobs:
                       "#include <Protocol/Usb2HostController.h>\n"
                       "#include <Protocol/UsbIo.h>\n"
                       "#include <Protocol/SimpleTextIn.h>\n"
+                      "#include <Protocol/SimplePointer.h>\n"
                   )
                   l = l.replace("#include <Uefi.h>\n", inc, 1)
                   loader.write_text(l)

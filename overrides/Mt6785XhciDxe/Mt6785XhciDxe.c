@@ -74,10 +74,13 @@
 #define MT6360_PMU_ADDR             0x34u
 #define MT6360_REG_DEV_INFO         0x00u
 #define MT6360_REG_CHG_CTRL1        0x11u
+#define MT6360_REG_CHG_CTRL10       0x1Au
 #define MT6360_REG_CHG_CTRL13       0x1Du
 #define MT6360_REG_DEVICE_TYPE      0x22u
 #define MT6360_OPA_MODE             BIT0
 #define MT6360_FORCE_SLEEP          BIT3
+#define MT6360_OTG_OC_MASK          0x07u
+#define MT6360_OTG_OC_1800MA        0x04u // 0=0.5A 1=0.7A 2=1.1A 3=1.3A 4=1.8A 5=2.1A 6=2.4A 7=3.0A
 #define MT6360_CHG_WDT_EN           BIT7
 #define MT6360_USBCHGEN             BIT7
 
@@ -345,6 +348,7 @@ EnableMt6360OtgVbus (
   )
 {
   UINT8  Ctrl1   = 0;
+  UINT8  Ctrl10  = 0;
   UINT8  Ctrl13  = 0;
   UINT8  DevType = 0;
 
@@ -382,6 +386,12 @@ EnableMt6360OtgVbus (
   if (I2c5ReadReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL13, &Ctrl13)) {
     Ctrl13 &= (UINT8)(~MT6360_CHG_WDT_EN);
     I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL13, Ctrl13);
+  }
+
+  // Raise OTG boost over-current limit to 1.8 A so multi-port USB hubs + HID + flash drives stay powered.
+  if (I2c5ReadReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL10, &Ctrl10)) {
+    Ctrl10 = (UINT8)((Ctrl10 & ~MT6360_OTG_OC_MASK) | MT6360_OTG_OC_1800MA);
+    I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL10, Ctrl10);
   }
 
   // Live Android host value is 0x09 (FORCE_SLEEP | OPA_MODE).
@@ -524,9 +534,9 @@ Mt6785XhciEntry (
     MicroSecondDelay (100);
   }
 
-  // Allow newly powered USB flash drive / keyboard to stabilize before XhciDxe probes ports.
+  // Allow newly powered USB hubs, keyboards, mice, and flash drives to stabilize before XhciDxe probes ports.
   if (StrCmp (VbusState, L"ON") == 0) {
-    MicroSecondDelay (200000);
+    MicroSecondDelay (300000);
   }
 
   Hcs1 = MmioRead32 (SSUSB_BASE + 0x04u);
