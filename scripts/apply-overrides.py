@@ -171,25 +171,36 @@ STATIC VOID RmxLogStr (CONST CHAR8 *S) {
   H->Start = At; H->Size = Sz;
   WriteBackDataCacheRange ((VOID *)(UINTN)RMX_PLOG_BASE, RMX_PLOG_TOT);
 }
-STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
+STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb, OUT EFI_STATUS *LastErr) {
   volatile RMX_PLOG_HDR *H = (volatile RMX_PLOG_HDR *)(UINTN)RMX_PLOG_BASE;
   volatile UINT8 *D = (volatile UINT8 *)(UINTN)(RMX_PLOG_BASE + sizeof (RMX_PLOG_HDR));
   UINT32 Sz = (H->Sig == RMX_PLOG_SIG && H->Start < RMX_PLOG_CAP && H->Size <= RMX_PLOG_CAP) ? H->Size : 0;
   *SavedUsb = FALSE;
-  if (Sz == 0) return 0;
+  *LastErr = EFI_NOT_FOUND;
+  if (Sz == 0) { *LastErr = EFI_NO_MEDIA; return 0; }
   UINT8 *Lin = AllocatePool (Sz);
-  if (Lin == NULL) return Sz;
+  if (Lin == NULL) { *LastErr = EFI_OUT_OF_RESOURCES; return Sz; }
   UINT32 Begin = (H->Size < RMX_PLOG_CAP) ? 0 : H->Start;
   for (UINT32 I = 0; I < Sz; I++) { Lin[I] = D[(Begin + I) % RMX_PLOG_CAP]; }
   EFI_HANDLE *Fh = NULL; UINTN Fn = 0;
-  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Fn, &Fh)) && Fh) {
+  EFI_STATUS St = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Fn, &Fh);
+  if (!EFI_ERROR (St) && Fh) {
     for (UINTN I = 0; I < Fn; I++) {
       EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL; EFI_FILE_PROTOCOL *Rt = NULL; EFI_FILE_PROTOCOL *Lf = NULL;
       if (EFI_ERROR (gBS->HandleProtocol (Fh[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs))) continue;
       if (EFI_ERROR (Fs->OpenVolume (Fs, &Rt))) continue;
-      if (!EFI_ERROR (Rt->Open (Rt, &Lf, L"\\rmx2001-uefi.log", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+      /* Delete any stale log so length always reflects the fresh boot */
+      if (!EFI_ERROR (Rt->Open (Rt, &Lf, L"\\rmx2001-uefi.log", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) {
+        Lf->Delete (Lf);
+        Lf = NULL;
+      }
+      St = Rt->Open (Rt, &Lf, L"\\rmx2001-uefi.log", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+      *LastErr = St;
+      if (!EFI_ERROR (St) && Lf != NULL) {
         UINTN Ws = Sz;
-        if (!EFI_ERROR (Lf->Write (Lf, &Ws, Lin))) { Lf->Flush (Lf); *SavedUsb = TRUE; }
+        St = Lf->Write (Lf, &Ws, Lin);
+        *LastErr = St;
+        if (!EFI_ERROR (St)) { Lf->Flush (Lf); *SavedUsb = TRUE; }
         Lf->Close (Lf);
       }
       Rt->Close (Rt);
@@ -198,6 +209,75 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
   }
   FreePool (Lin);
   return Sz;
+}
+STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
+  EFI_HANDLE *Kh = NULL, *Ph = NULL, *Ah = NULL;
+  UINTN Kn = 0, Pn = 0, An = 0;
+  UINT32 KeyEv = 0, PtrEv = 0, AbsEv = 0;
+  CHAR8 Line[160];
+  BOOLEAN SavedUsb = FALSE;
+  EFI_STATUS Err = EFI_SUCCESS;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &Kn, &Kh))) Kn = 0;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Pn, &Ph))) Pn = 0;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &An, &Ah))) An = 0;
+  Print (L"\r\n--- Live Input Test (no auto-boot) ---\r\n");
+  Print (L"  Vol Up / 'y' = Boot USB loader\r\n");
+  Print (L"  Power / Esc  = Save log & return\r\n");
+  for (UINTN I = 0; I < Kn; I++) {
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Ti = NULL;
+    if (!EFI_ERROR (gBS->HandleProtocol (Kh[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Ti)) && Ti != NULL) {
+      Ti->Reset (Ti, FALSE);
+    }
+  }
+  for (;;) {
+    for (UINTN I = 0; I < Kn; I++) {
+      EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Ti = NULL;
+      EFI_INPUT_KEY K;
+      if (!EFI_ERROR (gBS->HandleProtocol (Kh[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Ti)) && Ti != NULL &&
+          !EFI_ERROR (Ti->ReadKeyStroke (Ti, &K))) {
+        KeyEv++;
+        Print (L"  KEY[%u] scan=%x uni=%x\r\n", I, K.ScanCode, K.UnicodeChar);
+        AsciiSPrint (Line, sizeof (Line), "INPUT KEY[%u] scan=%x uni=%x\n", I, K.ScanCode, K.UnicodeChar);
+        RmxLogStr (Line);
+        RmxSaveLogToUsb (&SavedUsb, &Err);
+        if (K.ScanCode == SCAN_UP || K.UnicodeChar == L'y' || K.UnicodeChar == L'Y') {
+          if (Kh) FreePool (Kh); if (Ph) FreePool (Ph); if (Ah) FreePool (Ah);
+          return TRUE;
+        }
+        if (K.ScanCode == SCAN_ESC || K.UnicodeChar == CHAR_CARRIAGE_RETURN) {
+          if (Kh) FreePool (Kh); if (Ph) FreePool (Ph); if (Ah) FreePool (Ah);
+          return FALSE;
+        }
+      }
+    }
+    for (UINTN I = 0; I < Pn; I++) {
+      EFI_SIMPLE_POINTER_PROTOCOL *Sp = NULL;
+      EFI_SIMPLE_POINTER_STATE St;
+      if (!EFI_ERROR (gBS->HandleProtocol (Ph[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Sp)) && Sp != NULL &&
+          !EFI_ERROR (Sp->GetState (Sp, &St))) {
+        if (PtrEv < 10 && (St.RelativeMovementX || St.RelativeMovementY || St.LeftButton || St.RightButton)) {
+          PtrEv++;
+          Print (L"  PTR[%u] dx=%d dy=%d L=%u R=%u\r\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
+          AsciiSPrint (Line, sizeof (Line), "INPUT PTR[%u] dx=%d dy=%d L=%u R=%u\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
+          RmxLogStr (Line);
+        }
+      }
+    }
+    for (UINTN I = 0; I < An; I++) {
+      EFI_ABSOLUTE_POINTER_PROTOCOL *Ap = NULL;
+      EFI_ABSOLUTE_POINTER_STATE St;
+      if (!EFI_ERROR (gBS->HandleProtocol (Ah[I], &gEfiAbsolutePointerProtocolGuid, (VOID **)&Ap)) && Ap != NULL &&
+          !EFI_ERROR (Ap->GetState (Ap, &St))) {
+        if (AbsEv < 10) {
+          AbsEv++;
+          Print (L"  ABS[%u] x=%lu y=%lu btn=%x\r\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
+          AsciiSPrint (Line, sizeof (Line), "INPUT ABS[%u] x=%lu y=%lu btn=%x\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
+          RmxLogStr (Line);
+        }
+      }
+    }
+    gBS->Stall (40000);
+  }
 }
 """
     diag_block = r"""  {
@@ -216,6 +296,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
     UINT32 P0 = MmioRead32 (0x11200000ULL + CapLen + 0x400u);
     UINT32 Dmon = MmioRead32 (0x11E40374ULL);
     BOOLEAN SavedUsb = FALSE;
+    EFI_STATUS LogErr = EFI_SUCCESS;
     UINT32 LogSz = 0;
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiPciIoProtocolGuid, NULL, &PciCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsb2HcProtocolGuid, NULL, &HcCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
@@ -223,7 +304,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v73 ===\n");
+    RmxLogStr ("\n=== EfiLoader v74 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
@@ -251,8 +332,15 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
     }
     Print (L"PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\r\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL));
     AsciiSPrint (Line, sizeof (Line), "PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL)); RmxLogStr (Line);
-    LogSz = RmxSaveLogToUsb (&SavedUsb);
-    Print (L"Log: ramoops=%uB usb=%s\r\n", LogSz, SavedUsb ? L"SAVED (\\rmx2001-uefi.log)" : L"none");
+    LogSz = RmxSaveLogToUsb (&SavedUsb, &LogErr);
+    Print (L"Log: ramoops=%uB usb=%s (%r)\r\n", LogSz, SavedUsb ? L"SAVED (\\rmx2001-uefi.log)" : L"FAIL", LogErr);
+    if (!RmxWaitUsbConsent ()) {
+      RmxLogStr ("User declined USB boot; returning to menu.\n");
+      RmxSaveLogToUsb (&SavedUsb, &LogErr);
+      if (Handles != NULL) FreePool (Handles);
+      return EFI_SUCCESS;
+    }
+    RmxLogStr ("User consented: booting USB loader.\n");
   }
 """
     l = l.replace("#include <Uefi.h>\n", incs, 1)
@@ -263,10 +351,10 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
     l = l.replace('  Print (L"SD/UFS read-only; USB unsupported.\\r\\n");', '  Print (L"Diagnostics saved before loader launch.\\r\\n");', 1)
     old_start = '        Status = gBS->StartImage (Child, NULL, NULL);'
     if old_start in l:
-        l = l.replace(old_start, '        RmxLogStr ("Launching EFI loader...\\n");\n        { BOOLEAN D2 = FALSE; RmxSaveLogToUsb (&D2); }\n        Status = gBS->StartImage (Child, NULL, NULL);', 1)
+        l = l.replace(old_start, '        RmxLogStr ("Launching EFI loader...\\n");\n        { BOOLEAN D2 = FALSE; EFI_STATUS E2 = EFI_SUCCESS; RmxSaveLogToUsb (&D2, &E2); }\n        Status = gBS->StartImage (Child, NULL, NULL);', 1)
     old_ret = "  return LastStatus;\n}"
     if old_ret in l:
-        l = l.replace(old_ret, "  { BOOLEAN Dummy = FALSE; RmxSaveLogToUsb (&Dummy); }\n  return LastStatus;\n}", 1)
+        l = l.replace(old_ret, "  { BOOLEAN Dummy = FALSE; EFI_STATUS E3 = EFI_SUCCESS; RmxSaveLogToUsb (&Dummy, &E3); }\n  return LastStatus;\n}", 1)
     loader.write_text(l)
     print("Patched EfiLoader.c: diagnostics + USB FAT32 log save BEFORE StartImage()")
 
