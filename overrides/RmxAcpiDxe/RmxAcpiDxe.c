@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Native ACPI 6.3 table publisher for Realme 6 (RMX2001 / MT6785T).
-// Verified live hardware addresses from rmx2001-fdt.dtb:
-//   - GICv3 Distributor : 0x0C000000 (0x40000)
-//   - GICv3 Redistrib   : 0x0C040000 (0x200000)
-//   - ARMv8 CPUs        : 6x A55 (0x000..0x500) + 2x A75 (0x600..0x700), PSCI v1.1 SMC
-//   - ARMv8 Timer PPIs  : Sec=13 (GSIV 29), NS=14 (30), Virt=11 (27), Hyp=10 (26), 13 MHz
-//   - PMU PPI           : 7 (GSIV 23)
+// Native ACPI table publisher for Realme 6 (RMX2001 / MT6785T).
+// v85: matches begonia-UEFI stock FACP/GTDT/APIC/DSDT byte semantics for Windows PE:
+//   - FACP: rev 6, len 276, pm_profile=8, flags=0x00300000, minor=0, arm_boot_arch=1,
+//           HypervisorVendorIdentity="MEDIATEK"
+//   - GTDT: rev 2, len 96, sec=29/2 ns=30/2 virt=27/2 hyp=26/2
+//   - APIC: rev 5, len 724, CPU0 enabled only, PMU=0, GICD=0x0C000000 v3, GICR=0x0C040000+0x200000
+//   - DSDT: CPU0 only (_STA=0x0F), no USB0
 #include <Uefi.h>
 #include <IndustryStandard/Acpi63.h>
 #include <Library/BaseLib.h>
@@ -16,7 +16,7 @@
 
 #include "DsdtAml.h"
 
-#define RMX_OEM_TABLE_ID  SIGNATURE_64 ('R', 'M', 'X', '2', '0', '0', '1', ' ')
+#define RMX_OEM_TABLE_ID  SIGNATURE_64 ('M', 'T', '6', '7', '8', '5', ' ', ' ')
 #define RMX_CREATOR_ID    SIGNATURE_32 ('E', 'D', 'K', '2')
 #define RMX_CREATOR_REV   0x00000001u
 
@@ -33,11 +33,28 @@ typedef struct {
   EFI_ACPI_6_3_GIC_DISTRIBUTOR_STRUCTURE               GicD;
   EFI_ACPI_6_3_GICR_STRUCTURE                          GicR;
 } RMX_MADT;
+
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER  Header;
+  UINT64                       CntControlBasePhysicalAddress;
+  UINT32                       Reserved;
+  UINT32                       SecurePL1TimerGSIV;
+  UINT32                       SecurePL1TimerFlags;
+  UINT32                       NonSecurePL1TimerGSIV;
+  UINT32                       NonSecurePL1TimerFlags;
+  UINT32                       VirtualTimerGSIV;
+  UINT32                       VirtualTimerFlags;
+  UINT32                       NonSecurePL2TimerGSIV;
+  UINT32                       NonSecurePL2TimerFlags;
+  UINT64                       CntReadBasePhysicalAddress;
+  UINT32                       PlatformTimerCount;
+  UINT32                       PlatformTimerOffset;
+} RMX_GTDT_REV2;
 #pragma pack ()
 
-STATIC EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE      mFadt;
-STATIC EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE   mGtdt;
-STATIC RMX_MADT                                       mMadt;
+STATIC EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE  mFadt;
+STATIC RMX_GTDT_REV2                              mGtdt;
+STATIC RMX_MADT                                   mMadt;
 
 STATIC VOID
 InitAcpiHeader (
@@ -47,7 +64,7 @@ InitAcpiHeader (
   IN  UINT8                        Revision
   )
 {
-  CONST UINT8  OemId[6] = { 'R', 'M', 'X', ' ', ' ', ' ' };
+  CONST UINT8  OemId[6] = { 'M', 'T', 'K', ' ', ' ', ' ' };
 
   Hdr->Signature       = Signature;
   Hdr->Length          = Length;
@@ -55,7 +72,7 @@ InitAcpiHeader (
   Hdr->Checksum        = 0;
   CopyMem (Hdr->OemId, OemId, sizeof (OemId));
   Hdr->OemTableId      = RMX_OEM_TABLE_ID;
-  Hdr->OemRevision     = 1;
+  Hdr->OemRevision     = 0x6785;
   Hdr->CreatorId       = RMX_CREATOR_ID;
   Hdr->CreatorRevision = RMX_CREATOR_REV;
 }
@@ -81,7 +98,7 @@ RmxAcpiDxeEntryPoint (
     return StDsdt;
   }
 
-  /* FADT (ACPI 6.3, HW-reduced, PSCI SMC compliant) */
+  /* FADT matching begonia-UEFI FACP.aml */
   ZeroMem (&mFadt, sizeof (mFadt));
   InitAcpiHeader (
     &mFadt.Header,
@@ -89,12 +106,13 @@ RmxAcpiDxeEntryPoint (
     sizeof (mFadt),
     EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_REVISION
     );
-  mFadt.PreferredPmProfile = EFI_ACPI_6_3_PM_PROFILE_MOBILE;
-  mFadt.Flags              = EFI_ACPI_6_3_HW_REDUCED_ACPI;
-  mFadt.MinorVersion       = EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_MINOR_REVISION;
-  mFadt.ArmBootArch        = EFI_ACPI_6_3_ARM_PSCI_COMPLIANT;
+  mFadt.PreferredPmProfile       = 8; /* Tablet (matches begonia FACP.aml) */
+  mFadt.Flags                    = EFI_ACPI_6_3_HW_REDUCED_ACPI | EFI_ACPI_6_3_LOW_POWER_S0_IDLE_CAPABLE;
+  mFadt.MinorVersion             = 0;
+  mFadt.ArmBootArch              = EFI_ACPI_6_3_ARM_PSCI_COMPLIANT;
+  mFadt.HypervisorVendorIdentity = SIGNATURE_64 ('M', 'E', 'D', 'I', 'A', 'T', 'E', 'K');
 
-  /* MADT (all 8 MT6785T CPUs + GICv3 Distributor/Redistributor) */
+  /* MADT matching begonia-UEFI APIC.aml (724 B, CPU0 only, PMU=0, GICv3) */
   ZeroMem (&mMadt, sizeof (mMadt));
   InitAcpiHeader (
     &mMadt.Header.Header,
@@ -107,7 +125,6 @@ RmxAcpiDxeEntryPoint (
     mMadt.GicC[I].Length                   = sizeof (EFI_ACPI_6_3_GIC_STRUCTURE);
     mMadt.GicC[I].CPUInterfaceNumber       = I;
     mMadt.GicC[I].AcpiProcessorUid         = I;
-    /* v83: match begonia-UEFI APIC.aml (CPU0 only, PMU=0) to isolate MT6785T PSCI CPU_ON / A75 crash */
     mMadt.GicC[I].Flags                    = (I == 0) ? EFI_ACPI_6_3_GIC_ENABLED : 0;
     mMadt.GicC[I].PerformanceInterruptGsiv = 0;
     mMadt.GicC[I].MPIDR                    = (UINT64)I << 8; /* 0x000..0x700 */
@@ -122,13 +139,13 @@ RmxAcpiDxeEntryPoint (
   mMadt.GicR.DiscoveryRangeBaseAddress = RMX_GICR_BASE;
   mMadt.GicR.DiscoveryRangeLength      = RMX_GICR_LEN;
 
-  /* GTDT (ARMv8 Generic Timer PPIs, 13 MHz via CNTFRQ_EL0) */
+  /* GTDT rev 2 (96 B) matching begonia-UEFI GTDT.aml */
   ZeroMem (&mGtdt, sizeof (mGtdt));
   InitAcpiHeader (
     &mGtdt.Header,
     EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE_SIGNATURE,
     sizeof (mGtdt),
-    EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION
+    2
     );
   mGtdt.CntControlBasePhysicalAddress = 0xFFFFFFFFFFFFFFFFULL;
   mGtdt.SecurePL1TimerGSIV            = 29; /* PPI 13 */
@@ -152,12 +169,15 @@ RmxAcpiDxeEntryPoint (
 
   DEBUG ((
     DEBUG_ERROR,
-    "RMX2001 ACPI: DSDT=%r (%uB) FADT=%r MADT=%r GTDT=%r\n",
+    "RMX2001 ACPI: DSDT=%r (%uB) FADT=%r (%uB) MADT=%r (%uB) GTDT=%r (%uB)\n",
     StDsdt,
     (UINT32)RMX_DSDT_AML_SIZE,
     StFadt,
+    (UINT32)sizeof (mFadt),
     StMadt,
-    StGtdt
+    (UINT32)sizeof (mMadt),
+    StGtdt,
+    (UINT32)sizeof (mGtdt)
     ));
   return EFI_SUCCESS;
 }
