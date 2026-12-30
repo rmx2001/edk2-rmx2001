@@ -78,6 +78,49 @@ STATIC EFI_ABSOLUTE_POINTER_PROTOCOL  mAbsPtr;
 STATIC UINT32                         mPollLogs    = 0;
 STATIC UINT32                         mEventLogs   = 0;
 STATIC UINT32                         mErrLogs     = 0;
+STATIC UINT32                         mFfStreak    = 0;
+
+STATIC BOOLEAN
+NvtIsFwInfoEcho (CONST UINT8 *B)
+{
+  return B[0] == 0x0Au && B[1] == 0xF5u && B[2] == 0x10u &&
+         B[3] == 0x24u && B[4] == 0x04u && B[5] == 0x38u;
+}
+
+STATIC BOOLEAN
+NvtIsAllFf (CONST UINT8 *B)
+{
+  UINT32  I;
+  for (I = 0; I < 6u; I++) {
+    if (B[I] != 0xFFu) {
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
+STATIC BOOLEAN
+NvtChecksumOk (CONST UINT8 *B)
+{
+  UINT8   Sum = 0;
+  UINT32  I;
+  for (I = 0; I < 64u; I++) {
+    Sum = (UINT8)(Sum + B[I]);
+  }
+  return ((UINT8)((~Sum) + 1u) == B[64]);
+}
+
+STATIC VOID
+NvtLatchEventBufAndFlush (VOID)
+{
+  UINT8  Pg[3]  = { 0xFFu, (UINT8)((NVT_EVENT_BUF >> 15) & 0xFFu), (UINT8)((NVT_EVENT_BUF >> 7) & 0xFFu) };
+  UINT8  Tx[10];
+  UINT8  Rx[10];
+  ZeroMem (Tx, sizeof (Tx));
+  ZeroMem (Rx, sizeof (Rx));
+  (VOID)SpiXfer (Pg, NULL, 3u);
+  (VOID)SpiXfer (Tx, Rx, 10u);
+}
 
 STATIC EFI_STATUS
 MapMmio (EFI_PHYSICAL_ADDRESS Base, UINT64 Len)
@@ -216,13 +259,13 @@ STATIC VOID
 EFIAPI
 NvtPollCallback (IN EFI_EVENT Event, IN VOID *Context)
 {
-  UINT8    Pg[3]  = { 0xFFu, (UINT8)((NVT_EVENT_BUF >> 15) & 0xFFu), (UINT8)((NVT_EVENT_BUF >> 7) & 0xFFu) };
-  UINT8    Tx[68];
-  UINT8    Rx[68];
-  BOOLEAN  Down   = FALSE;
-  UINT64   TouchX = mLastState.CurrentX;
-  UINT64   TouchY = mLastState.CurrentY;
-  UINT32   I;
+  UINT8        Tx[68];
+  UINT8        Rx[68];
+  CONST UINT8  *B;
+  BOOLEAN      Down   = FALSE;
+  UINT64       TouchX = mLastState.CurrentX;
+  UINT64       TouchY = mLastState.CurrentY;
+  UINT32       I;
 
   (VOID)Event;
   (VOID)Context;
@@ -232,38 +275,60 @@ NvtPollCallback (IN EFI_EVENT Event, IN VOID *Context)
     return;
   }
 
+  // Exact v21 redwood_nvt.c fix: read EVENT_BUF WITHOUT per-poll set_page (nvt_read_nopage)!
   ZeroMem (Tx, sizeof (Tx));
   ZeroMem (Rx, sizeof (Rx));
   Tx[0] = 0x00u;
-  if (SpiXfer (Pg, NULL, 3u) != 0 || SpiXfer (Tx, Rx, 66u) != 0) {
+  if (SpiXfer (Tx, Rx, 67u) != 0) {
     if (mErrLogs < 5u) {
       mErrLogs++;
       DEBUG ((DEBUG_ERROR, "NVT: SpiXfer FAIL irq=%u rst=%u\n", GpioGet (NVT_PIN_IRQ), GpioGet (NVT_PIN_RESET)));
     }
     return;
   }
+  B = &Rx[2];
 
   if (mPollLogs < 2u) {
     mPollLogs++;
     DEBUG ((
       DEBUG_ERROR,
-      "NVT: poll#%u irq=%u ev=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-      mPollLogs, GpioGet (NVT_PIN_IRQ),
-      Rx[2], Rx[3], Rx[4], Rx[5], Rx[6], Rx[7], Rx[8], Rx[9], Rx[10], Rx[11], Rx[12], Rx[13]
+      "NVT: nopage#%u irq=%u cs=%u ev=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x b64=%02x\n",
+      mPollLogs, GpioGet (NVT_PIN_IRQ), NvtChecksumOk (B) ? 1u : 0u,
+      B[0], B[1], B[2], B[3], B[4], B[5], B[6], B[7], B[8], B[9], B[10], B[11], B[64]
       ));
   }
 
-  // Rx[1] is dummy; point slot 0 starts at Rx[2].
+  if (NvtIsAllFf (B)) {
+    mFfStreak++;
+    if (mFfStreak >= 2u) {
+      NvtLatchEventBufAndFlush ();
+      mFfStreak = 0;
+    }
+    return;
+  }
+  mFfStreak = 0;
+
+  if (NvtIsFwInfoEcho (B)) {
+    // Flush once immediately so next poll gets live report.
+    (VOID)SpiXfer (Tx, Rx, 67u);
+    return;
+  }
+
+  if (!NvtChecksumOk (B)) {
+    return;
+  }
+
+  // Exact redwood_nvt.c layout: slot 0 starts at B[0] (Rx[2]), 6 bytes per finger.
   for (I = 0; I < 10u; I++) {
-    UINT32  Pos = 2u + 6u * I;
-    UINT8   St  = Rx[Pos] & 0x07u;
-    UINT8   Id  = (UINT8)(Rx[Pos] >> 3);
+    UINT32  Pos = 6u * I;
+    UINT8   St  = B[Pos] & 0x07u;
+    UINT8   Id  = (UINT8)(B[Pos] >> 3);
     if (Id == 0u || Id > 10u) {
       continue;
     }
     if (St == 0x01u || St == 0x02u) {
-      UINT32  X = ((UINT32)Rx[Pos + 1] << 4) | ((UINT32)Rx[Pos + 3] >> 4);
-      UINT32  Y = ((UINT32)Rx[Pos + 2] << 4) | ((UINT32)Rx[Pos + 3] & 0x0Fu);
+      UINT32  X = ((UINT32)B[Pos + 1] << 4) | ((UINT32)B[Pos + 3] >> 4);
+      UINT32  Y = ((UINT32)B[Pos + 2] << 4) | ((UINT32)B[Pos + 3] & 0x0Fu);
       if (X < PANEL_WIDTH && Y < PANEL_HEIGHT) {
         TouchX = X;
         TouchY = Y;
@@ -369,6 +434,8 @@ NvtTouchEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       R1, IdRx[2], IdRx[3], IdRx[4], IdRx[5], IdRx[6], IdRx[7],
       R2, FwRx[2], FwRx[3], FwRx[4], FwRx[5]
       ));
+    // Latch EVENT_BUF page once & flush stale echo so periodic nopage reads yield live touch frames.
+    NvtLatchEventBufAndFlush ();
   }
 
   mAbsPtr.Reset = NvtReset;

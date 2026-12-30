@@ -309,7 +309,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v75 ===\n");
+    RmxLogStr ("\n=== EfiLoader v76 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
@@ -426,3 +426,60 @@ if "RMX2001_HUB_SYNC_ENUM" not in uh:
     )
     uhub.write_text(uh)
     print("Patched UsbHub.c")
+
+# 8. Patch XhciSched.c:
+#    - Fix AverageTRBLength=0x1000 -> EpDesc->MaxPacketSize on LS/FS INT endpoints (MT6785T TT scheduler!)
+#    - Log XhcConfigHubContext TTT/MTT, INT EP context, and first XhcMonitorAsyncRequests completions/heartbeat.
+xsch = Path("Mu_Basecore/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c")
+xs = xsch.read_text()
+if "RMX2001_XHCI_SCHED" not in xs:
+    old_int = (
+        "        InputContext->EP[Dci-1].AverageTRBLength = 0x1000;\n"
+        "        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;\n"
+        "        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);"
+    )
+    new_int = (
+        "        /* RMX2001_XHCI_SCHED: exact MaxPacketSize AvgTRB for LS/FS INT behind HS hub TT */\n"
+        "        InputContext->EP[Dci-1].AverageTRBLength = EpDesc->MaxPacketSize;\n"
+        "        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;\n"
+        "        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);\n"
+        "        DEBUG ((DEBUG_ERROR, \"RMX2001 EP slot=%u dci=%u spd=%u mp=%u ivl=%u avg=%u\\n\", SlotId, Dci, DeviceSpeed, EpDesc->MaxPacketSize, InputContext->EP[Dci-1].Interval, InputContext->EP[Dci-1].AverageTRBLength));"
+    )
+    cnt = xs.count(old_int)
+    assert cnt >= 1, "XhciSched INT EP anchor missing"
+    xs = xs.replace(old_int, new_int)
+
+    old_hub = '  DEBUG ((DEBUG_INFO, "Configure Hub Slot Context\\n"));'
+    new_hub = '  DEBUG ((DEBUG_ERROR, "RMX2001 HUB_CTX slot=%u ports=%u ttt=%u mtt=%u\\n", SlotId, PortNum, TTT, MTT));'
+    if old_hub in xs:
+        xs = xs.replace(old_hub, new_hub, 1)
+
+    old_mon = "  Xhc = (USB_XHCI_INSTANCE *)Context;\n\n  BASE_LIST_FOR_EACH_SAFE (Entry, Next, &Xhc->AsyncIntTransfers) {"
+    new_mon = (
+        "  static UINT32 RmxMonTicks = 0;\n"
+        "  Xhc = (USB_XHCI_INSTANCE *)Context;\n"
+        "  if (RmxMonTicks == 0) {\n"
+        "    RmxMonTicks = 1;\n"
+        "    DEBUG ((DEBUG_ERROR, \"RMX2001 XHC_POLL alive sts=%x\\n\", XhcReadOpReg (Xhc, XHC_USBSTS_OFFSET)));\n"
+        "  }\n\n"
+        "  BASE_LIST_FOR_EACH_SAFE (Entry, Next, &Xhc->AsyncIntTransfers) {"
+    )
+    assert old_mon in xs, "XhcMonitorAsyncRequests anchor missing"
+    xs = xs.replace(old_mon, new_mon, 1)
+
+    old_fin = "    if (!Urb->Finished) {\n      continue;\n    }"
+    new_fin = (
+        "    if (!Urb->Finished) {\n      continue;\n    }\n"
+        "    {\n"
+        "      static UINT32 RmxFinLogs = 0;\n"
+        "      if (RmxFinLogs < 16) {\n"
+        "        RmxFinLogs++;\n"
+        "        DEBUG ((DEBUG_ERROR, \"RMX2001 INT#%u slot=%u ep=%x res=%x len=%u\\n\", RmxFinLogs, SlotId, Urb->Ep.EpAddr, Urb->Result, Urb->Completed));\n"
+        "      }\n"
+        "    }"
+    )
+    assert old_fin in xs, "XhcMonitorAsyncRequests Finished anchor missing"
+    xs = xs.replace(old_fin, new_fin, 1)
+
+    xsch.write_text(xs)
+    print(f"Patched XhciSched.c ({cnt} INT EP sites + hub ctx + poll/int logging)")
