@@ -63,6 +63,11 @@ IoMmuAllocateBuffer (
     return EFI_INVALID_PARAMETER;
   }
   Addr   = (EFI_PHYSICAL_ADDRESS)(UINTN)(*HostAddress);
+  if (Type == AllocateAnyPages) {
+    /* Keep xHCI rings/contexts strictly < 4 GiB when full 6 GiB RAM is enabled */
+    Type = AllocateMaxAddress;
+    Addr = 0xFFFFFFFFULL;
+  }
   Status = gBS->AllocatePages (Type, MemoryType, Pages, &Addr);
   if (!EFI_ERROR (Status)) {
     *HostAddress = (VOID *)(UINTN)Addr;

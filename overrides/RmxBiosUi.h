@@ -482,7 +482,7 @@ RmxRunBiosSetup (
       // Background & Header
       RmxFillRect (&Ctx, 0, 0, RMX_UI_W, RMX_UI_H, RMX_C_GRAY);
       RmxFillRect (&Ctx, 0, 0, RMX_UI_W, 82, RMX_C_NAVY);
-      RmxDrawStr (&Ctx, 36, 22, "RMX2001 UEFI Setup Utility   |   DualCore v80   |   Landscape", RMX_C_WHITE, 4);
+      RmxDrawStr (&Ctx, 36, 22, "RMX2001 UEFI Setup Utility   |   DualCore v81   |   Landscape", RMX_C_WHITE, 4);
 
       // Tab bar
       RmxFillRect (&Ctx, 0, 82, RMX_UI_W, 66, RMX_C_BLUE);
