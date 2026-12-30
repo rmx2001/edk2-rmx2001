@@ -110,6 +110,8 @@ NvtChecksumOk (CONST UINT8 *B)
   return ((UINT8)((~Sum) + 1u) == B[64]);
 }
 
+STATIC INT32 SpiXfer (CONST UINT8 *Tx, UINT8 *Rx, UINT32 Len);
+
 STATIC VOID
 NvtLatchEventBufAndFlush (VOID)
 {
