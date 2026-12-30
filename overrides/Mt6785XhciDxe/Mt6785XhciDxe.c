@@ -394,8 +394,8 @@ EnableMt6360OtgVbus (
     I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL10, Ctrl10);
   }
 
-  // Live Android host value is 0x09 (FORCE_SLEEP | OPA_MODE).
-  Ctrl1 |= (MT6360_OPA_MODE | MT6360_FORCE_SLEEP);
+  // Live Android hub+kb+mouse+pendrive value is 0x01 (OPA_MODE=1, FORCE_SLEEP=0).
+  Ctrl1 = (UINT8)((Ctrl1 & ~MT6360_FORCE_SLEEP) | MT6360_OPA_MODE);
   if (I2c5WriteReg (MT6360_PMU_ADDR, MT6360_REG_CHG_CTRL1, Ctrl1)) {
     *VbusState = L"ON";
     MicroSecondDelay (50000);
