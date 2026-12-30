@@ -99,6 +99,8 @@ jobs:
           rm -rf Platforms/Xiaomi/begoniaPkg/Drivers/RmxAcpiDxe
           cp -a "${{ github.workspace }}/overrides/RmxAcpiDxe" \
             Platforms/Xiaomi/begoniaPkg/Drivers/RmxAcpiDxe
+          cp -f "${{ github.workspace }}/overrides/RmxBiosUi.h" \
+            Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/RmxBiosUi.h
           iasl -tc -p Platforms/Xiaomi/begoniaPkg/Drivers/RmxAcpiDxe/dsdt \
             Platforms/Xiaomi/begoniaPkg/Drivers/RmxAcpiDxe/Dsdt.asl
           python3 -c '

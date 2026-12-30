@@ -145,11 +145,12 @@ if "gEfiUsb2HcProtocolGuid" not in li:
         "  gEfiUsbIoProtocolGuid\n"
         "  gEfiSimpleTextInProtocolGuid\n"
         "  gEfiSimplePointerProtocolGuid\n"
-        "  gEfiAbsolutePointerProtocolGuid\n",
+        "  gEfiAbsolutePointerProtocolGuid\n"
+        "  gEfiGraphicsOutputProtocolGuid\n",
         1,
     )
 if "gEfiGlobalVariableGuid" not in li:
-    li += "\n[Guids]\n  gEfiGlobalVariableGuid\n"
+    li += "\n[Guids]\n  gEfiGlobalVariableGuid\n  gEfiAcpi20TableGuid\n  gEfiAcpiTableGuid\n"
 linf.write_text(li)
 
 loader = Path("Platforms/Xiaomi/begoniaPkg/Applications/EfiLoader/EfiLoader.c")
@@ -222,82 +223,6 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb, OUT EFI_STATUS *LastErr) {
   FreePool (Lin);
   return Sz;
 }
-STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
-  EFI_HANDLE *Kh = NULL, *Ph = NULL, *Ah = NULL;
-  UINTN Kn = 0, Pn = 0, An = 0;
-  UINT32 KeyEv = 0, PtrEv = 0, AbsEv = 0;
-  CHAR8 Line[160];
-  BOOLEAN SavedUsb = FALSE;
-  EFI_STATUS Err = EFI_SUCCESS;
-  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &Kn, &Kh))) Kn = 0;
-  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Pn, &Ph))) Pn = 0;
-  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &An, &Ah))) An = 0;
-  Print (L"\r\n--- Live Input Test (no auto-boot) ---\r\n");
-  Print (L"  Vol Up / 'y' = Boot USB loader\r\n");
-  Print (L"  Power / Esc  = Save log & return\r\n");
-  {
-    CHAR8 CntLine[120];
-    AsciiSPrint (CntLine, sizeof (CntLine), "INPUT HANDLES: Key=%u Ptr=%u Abs=%u\n", Kn, Pn, An);
-    RmxLogStr (CntLine);
-  }
-  for (UINTN I = 0; I < Kn; I++) {
-    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Ti = NULL;
-    if (!EFI_ERROR (gBS->HandleProtocol (Kh[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Ti)) && Ti != NULL) {
-      Ti->Reset (Ti, FALSE);
-    }
-  }
-  for (;;) {
-    for (UINTN I = 0; I < Kn; I++) {
-      EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Ti = NULL;
-      EFI_INPUT_KEY K;
-      if (!EFI_ERROR (gBS->HandleProtocol (Kh[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Ti)) && Ti != NULL &&
-          !EFI_ERROR (Ti->ReadKeyStroke (Ti, &K))) {
-        KeyEv++;
-        Print (L"  KEY#%u[%u] scan=%x uni=%x\r\n", KeyEv, I, K.ScanCode, K.UnicodeChar);
-        AsciiSPrint (Line, sizeof (Line), "INPUT KEY#%u[%u] scan=%x uni=%x\n", KeyEv, I, K.ScanCode, K.UnicodeChar);
-        RmxLogStr (Line);
-        RmxSaveLogToUsb (&SavedUsb, &Err);
-        if (K.ScanCode == SCAN_UP || K.UnicodeChar == L'y' || K.UnicodeChar == L'Y') {
-          if (Kh) FreePool (Kh); if (Ph) FreePool (Ph); if (Ah) FreePool (Ah);
-          return TRUE;
-        }
-        if (K.ScanCode == SCAN_ESC || K.UnicodeChar == CHAR_CARRIAGE_RETURN) {
-          if (Kh) FreePool (Kh); if (Ph) FreePool (Ph); if (Ah) FreePool (Ah);
-          return FALSE;
-        }
-      }
-    }
-    for (UINTN I = 0; I < Pn; I++) {
-      EFI_SIMPLE_POINTER_PROTOCOL *Sp = NULL;
-      EFI_SIMPLE_POINTER_STATE St;
-      if (!EFI_ERROR (gBS->HandleProtocol (Ph[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Sp)) && Sp != NULL &&
-          !EFI_ERROR (Sp->GetState (Sp, &St))) {
-        if (PtrEv < 10 && (St.RelativeMovementX || St.RelativeMovementY || St.LeftButton || St.RightButton)) {
-          PtrEv++;
-          Print (L"  PTR[%u] dx=%d dy=%d L=%u R=%u\r\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
-          AsciiSPrint (Line, sizeof (Line), "INPUT PTR[%u] dx=%d dy=%d L=%u R=%u\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
-          RmxLogStr (Line);
-          if (PtrEv == 1) { RmxSaveLogToUsb (&SavedUsb, &Err); }
-        }
-      }
-    }
-    for (UINTN I = 0; I < An; I++) {
-      EFI_ABSOLUTE_POINTER_PROTOCOL *Ap = NULL;
-      EFI_ABSOLUTE_POINTER_STATE St;
-      if (!EFI_ERROR (gBS->HandleProtocol (Ah[I], &gEfiAbsolutePointerProtocolGuid, (VOID **)&Ap)) && Ap != NULL &&
-          !EFI_ERROR (Ap->GetState (Ap, &St))) {
-        if (AbsEv < 10) {
-          AbsEv++;
-          Print (L"  ABS[%u] x=%lu y=%lu btn=%x\r\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
-          AsciiSPrint (Line, sizeof (Line), "INPUT ABS[%u] x=%lu y=%lu btn=%x\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
-          RmxLogStr (Line);
-          if (AbsEv == 1) { RmxSaveLogToUsb (&SavedUsb, &Err); }
-        }
-      }
-    }
-    gBS->Stall (40000);
-  }
-}
 """
     diag_block = r"""  {
     CHAR16 UsbMsg[220];
@@ -323,7 +248,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v78 ===\n");
+    RmxLogStr ("\n=== EfiLoader v79 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
@@ -353,17 +278,30 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
     AsciiSPrint (Line, sizeof (Line), "PHY: DTM0=%x DTM1=%x ACR6=%x REFCK=%x\n", MmioRead32 (0x11E40368ULL), MmioRead32 (0x11E4036CULL), MmioRead32 (0x11E40318ULL), MmioRead32 (0x11203E8CULL)); RmxLogStr (Line);
     LogSz = RmxSaveLogToUsb (&SavedUsb, &LogErr);
     Print (L"Log: ramoops=%uB usb=%s (%r)\r\n", LogSz, SavedUsb ? L"SAVED (\\rmx2001-uefi.log)" : L"FAIL", LogErr);
-    if (!RmxWaitUsbConsent ()) {
-      RmxLogStr ("User declined USB boot; returning to menu.\n");
+    {
+      RMX_BOOT_ITEM  SelBoot;
+      BOOLEAN        HasSelBoot = FALSE;
+      if (RmxRunBiosSetup (&SelBoot, &HasSelBoot) && HasSelBoot) {
+        EFI_DEVICE_PATH_PROTOCOL  *Dp = FileDevicePath (SelBoot.FsHandle, SelBoot.Path);
+        EFI_HANDLE                Child = NULL;
+        RmxLogStr ("Launching user-selected EFI loader from Setup Utility...\n");
+        RmxSaveLogToUsb (&SavedUsb, &LogErr);
+        if (Dp != NULL && !EFI_ERROR (gBS->LoadImage (FALSE, ImageHandle, Dp, NULL, 0, &Child))) {
+          gBS->StartImage (Child, NULL, NULL);
+        }
+        if (Dp != NULL) { FreePool (Dp); }
+        if (Handles != NULL) FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      RmxLogStr ("Exiting Setup Utility; returning to Boot Manager.\n");
       RmxSaveLogToUsb (&SavedUsb, &LogErr);
       if (Handles != NULL) FreePool (Handles);
       return EFI_SUCCESS;
     }
-    RmxLogStr ("User consented: booting USB loader.\n");
   }
 """
     l = l.replace("#include <Uefi.h>\n", incs, 1)
-    l = l.replace('#include "StorageDiagnostics.h"\n', '#include "StorageDiagnostics.h"\n' + helpers, 1)
+    l = l.replace('#include "StorageDiagnostics.h"\n', '#include "StorageDiagnostics.h"\n' + helpers + '\n#include "RmxBiosUi.h"\n', 1)
     pre_boot_anchor = '  if (EFI_ERROR (WatchdogStatus)) {\n    Print (L"Disable boot watchdog: %r\\r\\n", WatchdogStatus);\n  }\n'
     assert pre_boot_anchor in l, "WatchdogStatus anchor missing in EfiLoader.c"
     l = l.replace(pre_boot_anchor, pre_boot_anchor + diag_block, 1)
