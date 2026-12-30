@@ -265,6 +265,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
           Print (L"  PTR[%u] dx=%d dy=%d L=%u R=%u\r\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
           AsciiSPrint (Line, sizeof (Line), "INPUT PTR[%u] dx=%d dy=%d L=%u R=%u\n", I, St.RelativeMovementX, St.RelativeMovementY, St.LeftButton, St.RightButton);
           RmxLogStr (Line);
+          if (PtrEv == 1) { RmxSaveLogToUsb (&SavedUsb, &Err); }
         }
       }
     }
@@ -278,6 +279,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
           Print (L"  ABS[%u] x=%lu y=%lu btn=%x\r\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
           AsciiSPrint (Line, sizeof (Line), "INPUT ABS[%u] x=%lu y=%lu btn=%x\n", I, St.CurrentX, St.CurrentY, St.ActiveButtons);
           RmxLogStr (Line);
+          if (AbsEv == 1) { RmxSaveLogToUsb (&SavedUsb, &Err); }
         }
       }
     }
@@ -309,7 +311,7 @@ STATIC BOOLEAN RmxWaitUsbConsent (VOID) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v76 ===\n");
+    RmxLogStr ("\n=== EfiLoader v77 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
@@ -428,22 +430,65 @@ if "RMX2001_HUB_SYNC_ENUM" not in uh:
     print("Patched UsbHub.c")
 
 # 8. Patch XhciSched.c:
-#    - Fix AverageTRBLength=0x1000 -> EpDesc->MaxPacketSize on LS/FS INT endpoints (MT6785T TT scheduler!)
-#    - Log XhcConfigHubContext TTT/MTT, INT EP context, and first XhcMonitorAsyncRequests completions/heartbeat.
+#    - Populate MediaTek xhci-mtk-sch vendor fields (RsvdZ5/RsvdZ6) required by MT6785T SSUSB
+#      hardware to schedule ALL periodic Interrupt endpoints (HS hub, direct LS/FS, and TT behind hub)!
+#    - Set AverageTRBLength=MaxESITPayload=EpDesc->MaxPacketSize on INT endpoints.
+#    - Log HUB_CTX, EP RsvdZ5/RsvdZ6, async INT doorbell submissions, and completions.
 xsch = Path("Mu_Basecore/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c")
 xs = xsch.read_text()
-if "RMX2001_XHCI_SCHED" not in xs:
+if "RMX2001_XHCI_MTK_SCH" not in xs:
     old_int = (
         "        InputContext->EP[Dci-1].AverageTRBLength = 0x1000;\n"
         "        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;\n"
-        "        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);"
+        "        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);\n\n"
+        "        if ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER)) {\n"
+        "          InputContext->EP[Dci-1].AverageTRBLength = 0x1000;\n"
+        "          InputContext->EP[Dci-1].MaxESITPayload   = 0x0002;\n"
+        "          InputContext->EP[Dci-1].MaxBurstSize     = 0x0;\n"
+        "          InputContext->EP[Dci-1].CErr             = 3;\n"
+        "        }"
     )
     new_int = (
-        "        /* RMX2001_XHCI_SCHED: exact MaxPacketSize AvgTRB for LS/FS INT behind HS hub TT */\n"
+        "        /* RMX2001_XHCI_MTK_SCH: Linux drivers/usb/host/xhci-mtk-sch.c bitmasks */\n"
         "        InputContext->EP[Dci-1].AverageTRBLength = EpDesc->MaxPacketSize;\n"
         "        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;\n"
         "        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);\n"
-        "        DEBUG ((DEBUG_ERROR, \"RMX2001 EP slot=%u dci=%u spd=%u mp=%u ivl=%u avg=%u\\n\", SlotId, Dci, DeviceSpeed, EpDesc->MaxPacketSize, InputContext->EP[Dci-1].Interval, InputContext->EP[Dci-1].AverageTRBLength));"
+        "        if ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER)) {\n"
+        "          InputContext->EP[Dci-1].AverageTRBLength = EpDesc->MaxPacketSize;\n"
+        "          InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;\n"
+        "          InputContext->EP[Dci-1].MaxBurstSize     = 0x0;\n"
+        "          InputContext->EP[Dci-1].CErr             = 3;\n"
+        "        }\n"
+        "        {\n"
+        "          static UINT8 RmxTtNext[16];\n"
+        "          UINT32 RmxEsit = (UINT32)(1u << (InputContext->EP[Dci-1].Interval & 0x1Fu));\n"
+        "          UINT32 RmxPkts = 1u;\n"
+        "          UINT32 RmxCs   = 0u;\n"
+        "          UINT32 RmxOff  = 0u;\n"
+        "          UINT32 RmxRpt  = 0u;\n"
+        "          UINT32 RmxBm   = 0u;\n"
+        "          if (DeviceSpeed == EFI_USB_SPEED_SUPER) {\n"
+        "            RmxBm   = 1u;\n"
+        "            RmxPkts = (UINT32)(InputContext->EP[Dci-1].MaxBurstSize + 1u);\n"
+        "          } else if (DeviceSpeed == EFI_USB_SPEED_HIGH) {\n"
+        "            RmxPkts = (UINT32)(InputContext->EP[Dci-1].MaxBurstSize + 1u);\n"
+        "          } else if (InputContext->Slot.TTHubSlotId != 0) {\n"
+        "            UINT32 BaseCs   = ((UINT32)EpDesc->MaxPacketSize + 187u) / 188u;\n"
+        "            UINT32 Frames   = (RmxEsit >= 8u) ? (RmxEsit / 8u) : 1u;\n"
+        "            UINT32 FrameIdx = RmxTtNext[InputContext->Slot.TTHubSlotId & 15u]++;\n"
+        "            RmxOff = (RmxEsit >= 8u) ? ((FrameIdx % Frames) * 8u) : 0u;\n"
+        "            RmxCs  = BaseCs + 2u;\n"
+        "            if (RmxCs > 7u) {\n"
+        "              RmxCs = 7u;\n"
+        "            }\n"
+        "          }\n"
+        "          InputContext->EP[Dci-1].RsvdZ5 = (RmxPkts & 0x7Fu) | ((RmxCs & 0x7u) << 8) | (RmxBm << 11);\n"
+        "          InputContext->EP[Dci-1].RsvdZ6 = (RmxOff & 0x3FFFu) | ((RmxRpt & 0x7FFFu) << 16);\n"
+        "          DEBUG ((DEBUG_ERROR, \"RMX2001 EP slot=%u dci=%u spd=%u tt=%u:%u mp=%u ivl=%u avg=%u r5=%x r6=%x\\n\",\n"
+        "                  SlotId, Dci, DeviceSpeed, InputContext->Slot.TTHubSlotId, InputContext->Slot.TTPortNum,\n"
+        "                  EpDesc->MaxPacketSize, InputContext->EP[Dci-1].Interval, InputContext->EP[Dci-1].AverageTRBLength,\n"
+        "                  InputContext->EP[Dci-1].RsvdZ5, InputContext->EP[Dci-1].RsvdZ6));\n"
+        "        }"
     )
     cnt = xs.count(old_int)
     assert cnt >= 1, "XhciSched INT EP anchor missing"
@@ -453,6 +498,26 @@ if "RMX2001_XHCI_SCHED" not in xs:
     new_hub = '  DEBUG ((DEBUG_ERROR, "RMX2001 HUB_CTX slot=%u ports=%u ttt=%u mtt=%u\\n", SlotId, PortNum, TTT, MTT));'
     if old_hub in xs:
         xs = xs.replace(old_hub, new_hub, 1)
+
+    old_db = (
+        "  SlotId = XhcBusDevAddrToSlotId (Xhc, Urb->Ep.BusAddr);\n"
+        "  Dci    = XhcEndpointToDci (Urb->Ep.EpAddr, (UINT8)(Urb->Ep.Direction));\n"
+        "  XhcRingDoorBell (Xhc, SlotId, Dci);"
+    )
+    new_db = (
+        "  SlotId = XhcBusDevAddrToSlotId (Xhc, Urb->Ep.BusAddr);\n"
+        "  Dci    = XhcEndpointToDci (Urb->Ep.EpAddr, (UINT8)(Urb->Ep.Direction));\n"
+        "  {\n"
+        "    static UINT32 RmxDbLogs = 0;\n"
+        "    if (RmxDbLogs < 12) {\n"
+        "      RmxDbLogs++;\n"
+        "      DEBUG ((DEBUG_ERROR, \"RMX2001 DB#%u slot=%u dci=%u ep=%x len=%u mp=%u\\n\", RmxDbLogs, SlotId, Dci, Urb->Ep.EpAddr, (UINT32)Urb->DataLen, (UINT32)Urb->Ep.MaxPacket));\n"
+        "    }\n"
+        "  }\n"
+        "  XhcRingDoorBell (Xhc, SlotId, Dci);"
+    )
+    assert old_db in xs, "RingIntTransferDoorBell anchor missing"
+    xs = xs.replace(old_db, new_db, 1)
 
     old_mon = "  Xhc = (USB_XHCI_INSTANCE *)Context;\n\n  BASE_LIST_FOR_EACH_SAFE (Entry, Next, &Xhc->AsyncIntTransfers) {"
     new_mon = (
@@ -482,4 +547,4 @@ if "RMX2001_XHCI_SCHED" not in xs:
     xs = xs.replace(old_fin, new_fin, 1)
 
     xsch.write_text(xs)
-    print(f"Patched XhciSched.c ({cnt} INT EP sites + hub ctx + poll/int logging)")
+    print(f"Patched XhciSched.c ({cnt} INT EP sites + xhci-mtk-sch RsvdZ5/RsvdZ6 + hub ctx + db/poll/int logging)")
