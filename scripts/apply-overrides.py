@@ -15,7 +15,14 @@ d = d.replace('"Redmi Note 8 Pro"', '"Realme 6"')
 d = d.replace('"begonia"', '"RMX2001"')
 d = d.replace('"Redmi_Note_8_Pro"', '"RMX2001"')
 
-# 2. Map Android ramoops console (0x4D09F000, 256 KiB) as reserved write-through memory
+# 2. Enable DEBUG() output into RamoopsSerialPortLib on RELEASE builds (without ASSERT deadloops)
+sil_dsc = Path("Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc")
+sd = sil_dsc.read_text()
+if "-D MDEPKG_NDEBUG" in sd:
+    sil_dsc.write_text(sd.replace(" -D MDEPKG_NDEBUG", "").replace("-D MDEPKG_NDEBUG", ""))
+    print("Removed -D MDEPKG_NDEBUG from SiliciumPkg.dsc.inc for live Ramoops DEBUG logging")
+
+# 2b. Map Android ramoops console (0x4D09F000, 256 KiB) as reserved write-through memory
 mmap = Path("Platforms/Xiaomi/begoniaPkg/Library/MemoryMapLib/MemoryMapLib.c")
 mm = mmap.read_text()
 if "Ramoops Console" not in mm:
@@ -80,7 +87,7 @@ if "RamoopsSerialPortLib.inf" not in d:
         "\n[PcdsFixedAtBuild]\n"
         "  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x01\n"
         "  gEfiMdePkgTokenSpaceGuid.PcdDebugClearMemoryValue|0x00\n"
-        "  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F\n"
+        "  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x80000043\n"
     )
 if "PcdConInConnectOnDemand|FALSE" not in d:
     d += "\n[PcdsFixedAtBuild]\n  gEfiMdeModulePkgTokenSpaceGuid.PcdConInConnectOnDemand|FALSE\n"
@@ -216,7 +223,7 @@ STATIC UINT32 RmxSaveLogToUsb (OUT BOOLEAN *SavedUsb) {
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleTextInProtocolGuid, NULL, &KeyCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &PtrCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
     if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiAbsolutePointerProtocolGuid, NULL, &AbsCnt, &Uh)) && Uh) { FreePool (Uh); Uh = NULL; }
-    RmxLogStr ("\n=== EfiLoader v72 ===\n");
+    RmxLogStr ("\n=== EfiLoader v73 ===\n");
     if (!EFI_ERROR (gST->RuntimeServices->GetVariable (L"RmX2001UsbStatus", &gEfiGlobalVariableGuid, NULL, &UsbSz, UsbMsg))) {
       Print (L"USB: %s\r\n", UsbMsg);
       AsciiSPrint (Line, sizeof (Line), "USB: %s\n", UsbMsg); RmxLogStr (Line);
