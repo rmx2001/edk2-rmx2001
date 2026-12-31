@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Minimal DSDT matching begonia-UEFI (MT6785) for Windows PE bring-up,
-// plus RMX2001 Novatek NT36672C SPI3 touch controller (test branch).
+// plus RMX2001 NT36672C SPI3 touch (NVTT) and corrected SSUSB xHCI (USB0).
 DefinitionBlock ("dsdt.aml", "DSDT", 2, "MTK   ", "MT6785  ", 0x00006785)
 {
   Scope (\_SB)
@@ -25,6 +25,20 @@ DefinitionBlock ("dsdt.aml", "DSDT", 2, "MTK   ", "MT6785  ", 0x00006785)
         Memory32Fixed (ReadWrite, 0x10001000, 0x00001000) // INFRACFG
         Memory32Fixed (ReadWrite, 0x11EA0000, 0x00001000) // IOCFG_RT
         Memory32Fixed (ReadWrite, 0x11F20000, 0x00001000) // IOCFG_LT
+      })
+    }
+
+    // MT6785T SSUSB xHCI host controller (0x11200000, GIC_SPI 97 -> GSIV 129, ActiveLow)
+    Device (USB0)
+    {
+      Name (_HID, "PNP0D10")
+      Name (_UID, Zero)
+      Name (_CCA, Zero)
+      Name (_STA, 0x0F)
+      Name (_CRS, ResourceTemplate ()
+      {
+        Memory32Fixed (ReadWrite, 0x11200000, 0x00001000)
+        Interrupt (ResourceConsumer, Level, ActiveLow, Exclusive) { 129 }
       })
     }
   }
