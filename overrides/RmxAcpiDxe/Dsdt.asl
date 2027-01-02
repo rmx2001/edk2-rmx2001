@@ -28,7 +28,8 @@ DefinitionBlock ("dsdt.aml", "DSDT", 2, "MTK   ", "MT6785  ", 0x00006785)
       })
     }
 
-    // MT6785T SSUSB xHCI host controller (0x11200000, GIC_SPI 97 -> GSIV 129, ActiveLow)
+    // MT6785T SSUSB xHCI host controller (0x11200000, GIC_SPI 97 -> GSIV 129)
+    // INTPOL (0x0C53A65C bit 1) inverts active-low to ActiveHigh for GIC-500.
     Device (USB0)
     {
       Name (_HID, "PNP0D10")
@@ -38,7 +39,7 @@ DefinitionBlock ("dsdt.aml", "DSDT", 2, "MTK   ", "MT6785  ", 0x00006785)
       Name (_CRS, ResourceTemplate ()
       {
         Memory32Fixed (ReadWrite, 0x11200000, 0x00001000)
-        Interrupt (ResourceConsumer, Level, ActiveLow, Exclusive) { 129 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 129 }
       })
     }
   }

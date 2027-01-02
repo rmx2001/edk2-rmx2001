@@ -122,6 +122,11 @@
 #define SSUSB_U2_PORT_OTG_MAC_AUTO  BIT8
 #define SSUSB_U2_PORT_VBUSV_SEL     BIT9
 
+// MT6785 sysirq INTPOL (0x0C53A650): inverts peripheral LEVEL_LOW to GIC-500 ActiveHigh.
+#define MT6785_INTPOL_PAGE_BASE     0x0C53A000ULL
+#define MT6785_INTPOL_XHCI_REG      0x0C53A65Cu /* SPI 97: 0x0C53A650 + (97/32)*4 */
+#define MT6785_INTPOL_XHCI_BIT      BIT1        /* 97 % 32 = 1 */
+
 // MT6785 U2PHY (0x11e40000 + 0x300)
 #define U2PHY_MMIO_BASE             0x11E40000ULL
 #define U2PHY_MMIO_SIZE             0x00001000ULL
@@ -465,6 +470,10 @@ Mt6785XhciEntry (
   Status = MapMmioRegion (U2PHY_MMIO_BASE, U2PHY_MMIO_SIZE);
   if (EFI_ERROR (Status)) {
     return Status;
+  }
+  // Invert SSUSB xHCI SPI 97 (LEVEL_LOW) -> ActiveHigh for GIC-500 / Windows USBXHCI.SYS.
+  if (!EFI_ERROR (MapMmioRegion (MT6785_INTPOL_PAGE_BASE, 0x1000ULL))) {
+    MmioOr32 (MT6785_INTPOL_XHCI_REG, MT6785_INTPOL_XHCI_BIT);
   }
 
   // Un-gate TOPCKGEN CK_CFG_8 USB/xHCI top-level muxes before touching SSUSB/xHCI.
