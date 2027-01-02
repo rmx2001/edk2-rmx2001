@@ -126,6 +126,7 @@
 #define MT6785_INTPOL_PAGE_BASE     0x0C53A000ULL
 #define MT6785_INTPOL_XHCI_REG      0x0C53A65Cu /* SPI 97: 0x0C53A650 + (97/32)*4 */
 #define MT6785_INTPOL_XHCI_BIT      BIT1        /* 97 % 32 = 1 */
+#define MT6785_INTPOL_UFS_BIT       BIT8        /* UFS SPI 104, same register */
 
 // MT6785 U2PHY (0x11e40000 + 0x300)
 #define U2PHY_MMIO_BASE             0x11E40000ULL
@@ -473,7 +474,7 @@ Mt6785XhciEntry (
   }
   // Invert SSUSB xHCI SPI 97 (LEVEL_LOW) -> ActiveHigh for GIC-500 / Windows USBXHCI.SYS.
   if (!EFI_ERROR (MapMmioRegion (MT6785_INTPOL_PAGE_BASE, 0x1000ULL))) {
-    MmioOr32 (MT6785_INTPOL_XHCI_REG, MT6785_INTPOL_XHCI_BIT);
+    MmioOr32 (MT6785_INTPOL_XHCI_REG, MT6785_INTPOL_XHCI_BIT | MT6785_INTPOL_UFS_BIT);
   }
 
   // Un-gate TOPCKGEN CK_CFG_8 USB/xHCI top-level muxes before touching SSUSB/xHCI.
